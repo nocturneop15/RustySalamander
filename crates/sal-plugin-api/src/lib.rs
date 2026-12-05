@@ -152,6 +152,19 @@ pub trait FolderPlugin: Send + Sync {
     fn hotkeys(&self) -> Vec<Hotkey> {
         Vec::new()
     }
+    /// The ids of commands that may run while another command of the
+    /// plugin is running ([`FolderPlugin::run`] is then called on two
+    /// threads at once): ones that use nothing a long command holds, such
+    /// as opening the plugin's connection, or a search of what it keeps.
+    /// The program otherwise runs a plugin's commands one at a time, and its
+    /// menus offer only these while one runs. A form's command
+    /// ([`Form::command`]) is listed by itself. The default is none.
+    ///
+    /// Asked for when the plugin starts and when the language changes.
+    /// Programs before 0.9.20-beta don't ask for it.
+    fn alongside(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Run `command` (from [`FolderPlugin::commands`], or the
     /// [`Form::command`] of a form the plugin showed) with `input`: the
     /// form's values, plus what the program adds:

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.20-beta (2026-12-05)
+
+- **A plugin's quick commands run while it works:** a plugin can name commands that may run while another of its commands is running (plugin interface 11, `FolderPlugin::alongside`), such as opening its connection or searching what it keeps; the Plugins menu, the context menu and their shortcuts offer those while the long command runs, and the long command keeps its progress and its Cancel in the status bar. LTO Catalog opens and searches its catalog during a backup this way. The others still wait, as before.
+- **A plugin can show items it is sure about in green** (`ItemMark::Confirmed`, from `FolderPlugin::marks`): tinted like a comparison's "only here", without the comparison's legend below the panel. LTO Catalog uses it for the tapes it has checked. Programs before this leave the mark out.
+
 ## 0.9.19-beta (2026-11-26)
 
 - **Search results reach a panel quickly:** with thousands of results, showing them in a panel, copying, deleting, opening or viewing them, dragging them out, putting them on the clipboard and their context menu all waited for every result to be looked at on disk again, once for each item chosen: with 5 000 results, many seconds, with all of them chosen far longer. **Search 0.5.6-alpha** keeps the results as they are shown and looks at the disk for files deleted meanwhile only now and then (every few seconds, more rarely on a slow drive); a panel reloading them reads them once, not twice.

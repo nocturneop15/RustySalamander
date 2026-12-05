@@ -52,7 +52,7 @@ use std::path::{Path, PathBuf};
 
 /// The interface version. It changes whenever anything in this module
 /// changes (see the module's "Versions").
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 
 /// The oldest interface version the program still runs plugins of. Version
 /// 5 is the first that tells the plugin's own version.
@@ -450,6 +450,9 @@ pub struct VTable {
     /// Version 10: [`crate::FolderPlugin::hotkeys`], sent to `out` encoded
     /// by [`crate::ui`] (command, label and keys of each).
     pub hotkeys: unsafe extern "C" fn(this: *mut c_void, out: *const StrOut),
+    /// Version 11: [`crate::FolderPlugin::alongside`], sent to `out`
+    /// encoded by [`crate::ui::encode`].
+    pub alongside: unsafe extern "C" fn(this: *mut c_void, out: *const StrOut),
 }
 
 // Only pointers to static data and functions, or to data the program keeps

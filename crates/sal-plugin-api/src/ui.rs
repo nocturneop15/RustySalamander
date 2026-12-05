@@ -166,6 +166,10 @@ pub enum ItemMark {
     /// line up. Copying an item of that name here asks nothing: it isn't
     /// there.
     Missing,
+    /// Not a comparison: the plugin is sure about the item (say, a tape
+    /// whose contents it has checked). Tinted green, like [`Self::OnlyHere`],
+    /// without the comparison's legend. Programs before 0.9.20 leave it out.
+    Confirmed,
 }
 
 impl ItemMark {
@@ -178,12 +182,13 @@ impl ItemMark {
             ItemMark::Older => "older",
             ItemMark::OnlyHere => "only",
             ItemMark::Missing => "missing",
+            ItemMark::Confirmed => "confirmed",
         }
     }
 
     /// The mark of a name from [`ItemMark::code`].
     fn of(code: &str) -> Option<ItemMark> {
-        [ItemMark::Same, ItemMark::Different, ItemMark::Newer, ItemMark::Older, ItemMark::OnlyHere, ItemMark::Missing].into_iter().find(|m| m.code() == code)
+        [ItemMark::Same, ItemMark::Different, ItemMark::Newer, ItemMark::Older, ItemMark::OnlyHere, ItemMark::Missing, ItemMark::Confirmed].into_iter().find(|m| m.code() == code)
     }
 }
 
@@ -616,7 +621,7 @@ mod tests {
             right: Mount { scheme: "compare".into(), authority: "1-right".into(), folder: String::new() },
             refresh: "again".into(),
         });
-        let marks = vec![("a 🦎.txt".to_owned(), ItemMark::Newer), ("b".to_owned(), ItemMark::Missing), ("c".to_owned(), ItemMark::Same)];
+        let marks = vec![("a 🦎.txt".to_owned(), ItemMark::Newer), ("b".to_owned(), ItemMark::Missing), ("c".to_owned(), ItemMark::Same), ("LTO001L5".to_owned(), ItemMark::Confirmed)];
         assert_eq!(decode_marks(&encode_marks(&marks)), marks);
         assert_eq!(decode_marks(&encode(&["x", "strange", "y", "only"])), [("y".to_owned(), ItemMark::OnlyHere)]);
         for r in [

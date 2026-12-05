@@ -258,6 +258,15 @@ impl FolderPlugin for Remote {
         crate::ui::decode_hotkeys(&s)
     }
 
+    fn alongside(&self) -> Vec<String> {
+        if !self.has(11) {
+            return Vec::new();
+        }
+        let mut s = String::new();
+        unsafe { ((*self.vt).alongside)(self.this, &StrOut::new(&mut s)) };
+        crate::ui::decode(&s).unwrap_or_default()
+    }
+
     fn run(&self, command: &str, input: &Values) -> io::Result<Reply> {
         let values = crate::ui::encode_values(input);
         let mut reply = String::new();
@@ -400,6 +409,9 @@ mod tests {
         }
         fn hotkeys(&self) -> Vec<Hotkey> {
             vec![Hotkey { command: "open".into(), label: String::new(), keys: vec!["Ctrl+Shift+M".into()] }]
+        }
+        fn alongside(&self) -> Vec<String> {
+            vec!["open".into()]
         }
         fn run(&self, command: &str, input: &Values) -> io::Result<Reply> {
             match command {
@@ -562,6 +574,7 @@ mod tests {
         // commands, forms and connections cross the interface too
         assert_eq!(p.commands(), [Command { id: "open".into(), label: "Open memory…".into() }]);
         assert_eq!(p.hotkeys(), [Hotkey { command: "open".into(), label: String::new(), keys: vec!["Ctrl+Shift+M".into()] }]);
+        assert_eq!(p.alongside(), ["open"]);
         let input: Values = [("panel".to_owned(), r"C:\x".to_owned())].into();
         let Reply::Form(form) = p.run("open", &input).unwrap() else { panic!("no form") };
         assert_eq!((form.command.as_str(), form.fields[0].value.as_str()), ("mount", r"C:\x"));
@@ -595,18 +608,25 @@ mod tests {
         assert!(unsafe { info(&OLDER) }.unwrap_err().contains("another version"));
     }
 
-    /// A plugin built for interface 9 has a table without `hotkeys` (the
-    /// last function, added in 10), really shorter: nothing past its end is
-    /// asked for, its commands work.
+    /// A plugin built for an older interface has a table really shorter:
+    /// without `hotkeys` (added in 10) and `alongside` (11), the last
+    /// functions. Nothing past its end is asked for; its commands work.
     #[test]
     fn older_plugins_have_no_hotkeys() {
         const WORDS: usize = std::mem::size_of::<VTable>() / std::mem::size_of::<usize>();
-        // the table as interface 9 has it: every function but the last
-        let nine: &'static mut [usize; WORDS - 1] = Box::leak(Box::new([0; WORDS - 1]));
-        unsafe { std::ptr::copy_nonoverlapping(&VTABLE as *const VTable as *const usize, nine.as_mut_ptr(), WORDS - 1) };
-        let desc: *const Descriptor = Box::leak(Box::new(Descriptor { version: 9, vtable: nine.as_ptr() as *const VTable, ..crate::export::descriptor::<Mem>(&VTABLE) }));
-        let p = unsafe { start(desc, &HOST, Path::new(r"C:\plugins\mem")) }.unwrap();
+        // the table as an older interface has it: every function but the last `missing`
+        let older = |version: u32, missing: usize| {
+            let table: &'static mut [usize] = Box::leak(vec![0; WORDS - missing].into_boxed_slice());
+            unsafe { std::ptr::copy_nonoverlapping(&VTABLE as *const VTable as *const usize, table.as_mut_ptr(), WORDS - missing) };
+            let desc: *const Descriptor = Box::leak(Box::new(Descriptor { version, vtable: table.as_ptr() as *const VTable, ..crate::export::descriptor::<Mem>(&VTABLE) }));
+            unsafe { start(desc, &HOST, Path::new(r"C:\plugins\mem")) }.unwrap()
+        };
+        let p = older(9, 2);
         assert!(p.hotkeys().is_empty());
+        assert!(p.alongside().is_empty());
         assert_eq!(p.commands().len(), 1);
+        let p = older(10, 1);
+        assert_eq!(p.hotkeys().len(), 1);
+        assert!(p.alongside().is_empty(), "a plugin before 11 runs one command at a time");
     }
 }

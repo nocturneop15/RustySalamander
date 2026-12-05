@@ -104,6 +104,7 @@ pub const fn vtable<T: Plugin>() -> VTable {
         marks: marks::<T>,
         stream: stream::<T>,
         hotkeys: hotkeys::<T>,
+        alongside: alongside::<T>,
     }
 }
 
@@ -302,6 +303,12 @@ unsafe extern "C" fn openers<T: Plugin>(this: *mut c_void, out: *const StrOut) {
 unsafe extern "C" fn hotkeys<T: Plugin>(this: *mut c_void, out: *const StrOut) {
     let list = catch_unwind(|| me::<T>(this).hotkeys()).unwrap_or_default();
     (*out).send(&crate::ui::encode_hotkeys(&list));
+}
+
+/// [`VTable::alongside`].
+unsafe extern "C" fn alongside<T: Plugin>(this: *mut c_void, out: *const StrOut) {
+    let list = catch_unwind(|| me::<T>(this).alongside()).unwrap_or_default();
+    (*out).send(&crate::ui::encode(&list));
 }
 
 /// [`VTable::open_file`].

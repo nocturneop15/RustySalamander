@@ -459,10 +459,14 @@ fn conn_group_name(group: u8) -> &'static str {
 }
 
 /// A plugin command running in the background, and where its reply arrives.
-/// A plugin command running in the background. Commands of different
-/// plugins run side by side; a plugin runs one at a time.
+/// Commands of different plugins run side by side; a plugin runs one at a
+/// time, but for those it says may run alongside
+/// ([`FolderPlugin::alongside`]).
 struct PluginTask {
     plugin: Arc<dyn FolderPlugin>,
+    /// One of the plugin's [`FolderPlugin::alongside`] commands: it doesn't
+    /// hold the plugin up, and the plugin's activity and Cancel aren't its.
+    alongside: bool,
     reply: std::sync::mpsc::Receiver<std::io::Result<plugins::Reply>>,
     /// What the plugin says it is doing (its `activity` for the empty root),
     /// asked for on another thread so a busy plugin can't hold up the window.
@@ -1089,8 +1093,10 @@ impl App {
             let fields: Vec<&str> = values.keys().map(String::as_str).collect();
             crate::debuglog::did(format_args!("plugin {} command {command:?} with {}", plugin.id(), fields.join(", ")));
         }
-        // one command at a time for a plugin; other plugins aren't held up
-        if self.plugin_tasks.iter().any(|t| t.plugin.id() == plugin.id()) {
+        // one command at a time for a plugin, but for those it says may run
+        // alongside; other plugins aren't held up
+        let alongside = plugin.alongside().contains(&command);
+        if !alongside && self.plugin_busy(plugin.id()) {
             self.status = trf("{plugin} is still working. Wait for it, or cancel it in the status bar.", &[("plugin", &self.plugins.name_of(plugin.id()))]);
             return;
         }
@@ -1131,10 +1137,14 @@ impl App {
             done2.store(true, std::sync::atomic::Ordering::Relaxed);
             wake.request_repaint();
         });
-        // what it is doing, asked for now and then while it runs
+        // what it is doing, asked for now and then while it runs (what the
+        // plugin says it does is its main command's, not one alongside)
         let activity = Arc::new(std::sync::Mutex::new(sal_plugin_api::Activity::default()));
         let (p, a, d, wake) = (plugin.clone(), activity.clone(), done.clone(), ctx.clone());
         std::thread::spawn(move || {
+            if alongside {
+                return;
+            }
             while !d.load(std::sync::atomic::Ordering::Relaxed) {
                 let now = p.activity(Path::new(""));
                 let changed = *a.lock().unwrap() != now;
@@ -1145,14 +1155,20 @@ impl App {
                 std::thread::sleep(Duration::from_millis(250));
             }
         });
-        self.plugin_tasks.push(PluginTask { plugin, reply: rx, activity, done, cancelling: false });
+        self.plugin_tasks.push(PluginTask { plugin, alongside, reply: rx, activity, done, cancelling: false });
+    }
+
+    /// The plugin runs a command that holds it up (not one alongside): its
+    /// other commands wait, but for [`FolderPlugin::alongside`].
+    fn plugin_busy(&self, id: &str) -> bool {
+        self.plugin_tasks.iter().any(|t| t.plugin.id() == id && !t.alongside)
     }
 
     /// Cancel the plugin command `i`: the plugin is asked to stop (it ends
     /// with what it finished; a plugin that can't stop finishes on its own).
     fn cancel_plugin_task(&mut self, i: usize) {
         let Some(t) = self.plugin_tasks.get_mut(i) else { return };
-        if t.cancelling {
+        if t.cancelling || t.alongside {
             return;
         }
         t.cancelling = true;
@@ -1169,7 +1185,8 @@ impl App {
             let text = t.text(&self.plugins.name_of(t.plugin.id()));
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(ui.text_style_height(&egui::TextStyle::Small)));
-                if ui.add_enabled(!t.cancelling, egui::Button::new(tr("Cancel")).small()).on_hover_text(tr("Stops the plugin's command; what it finished stays")).clicked() {
+                // a command alongside is short; Cancel would stop the main one
+                if !t.alongside && ui.add_enabled(!t.cancelling, egui::Button::new(tr("Cancel")).small()).on_hover_text(tr("Stops the plugin's command; what it finished stays")).clicked() {
                     cancel = Some(i);
                 }
                 ui.add(egui::Label::new(text).truncate());
@@ -1411,7 +1428,7 @@ impl App {
     /// selector): the plugin runs `command` with them; the window and the
     /// panels showing them follow until it is done.
     fn refresh_results(&mut self, ctx: &egui::Context, plugin: Arc<dyn FolderPlugin>, root: &Path, command: String) {
-        if command.is_empty() || self.plugin_tasks.iter().any(|t| t.plugin.id() == plugin.id()) {
+        if command.is_empty() || (self.plugin_busy(plugin.id()) && !plugin.alongside().contains(&command)) {
             self.status = trf("{plugin} is still working. Wait for it, or cancel it in the status bar.", &[("plugin", &self.plugins.name_of(plugin.id()))]);
             return;
         }
@@ -2070,11 +2087,13 @@ impl App {
             self.status = tr("The context menu isn't available in plugin panels.").into();
             return;
         }
-        // a plugin that is working offers its commands when it is done
-        let busy = self.plugin_tasks.iter().any(|t| t.plugin.id() == plugin.id());
+        // a plugin that is working offers its commands when it is done, but
+        // for those it says may run alongside
+        let busy = self.plugin_busy(plugin.id());
+        let alongside = if busy { plugin.alongside() } else { Vec::new() };
         let name = self.plugins.name_of(plugin.id());
         let mut rows: Vec<shellmenu::NativeRow> = vec![Some((u32::MAX, name, String::new(), false)), None];
-        rows.extend(commands.iter().enumerate().map(|(i, c)| Some((i as u32 + 1, c.label.clone(), String::new(), !busy))));
+        rows.extend(commands.iter().enumerate().map(|(i, c)| Some((i as u32 + 1, c.label.clone(), String::new(), !busy || alongside.contains(&c.id)))));
         self.plugin_menu_shown = commands.iter().map(|c| c.id.clone()).collect();
         let Some(h) = self.hwnd else { return };
         let at = self.menu_point(ctx, h, pos, from_mouse);
@@ -3108,7 +3127,9 @@ impl App {
         // a panel a plugin shows: tinted, with the plugin's name below the list
         let banner = self.panels[idx].archive.as_ref().map(|a| {
             let b = plugin_banner(&self.plugins.name_of(a.plugin.id()), &a.file);
-            if a.marks.is_empty() {
+            // the comparison's colors explained; a plugin's own marks (green:
+            // sure about it) need no legend
+            if a.marks.values().all(|m| *m == sal_plugin_api::ItemMark::Confirmed) {
                 b
             } else {
                 format!("{b}  ·  {}", tr("amber: different · green: only here · grey: only on the other side"))
@@ -5764,9 +5785,12 @@ const CONFLICT_DEFAULT: usize = 2;
         // the Plugins menu: each plugin's commands under its name
         let plugin_menu: Vec<(String, Arc<dyn FolderPlugin>, Vec<plugins::Command>)> =
             self.plugins.active.iter().map(|p| (self.plugins.name_of(p.id()), p.clone(), p.commands())).filter(|(_, _, c)| !c.is_empty()).collect();
+        // what a busy plugin offers while it works
+        let alongside: HashMap<String, Vec<String>> =
+            plugin_menu.iter().filter(|(_, p, _)| self.plugin_busy(p.id())).map(|(_, p, _)| (p.id().to_owned(), p.alongside())).collect();
         let connections = plugins::connections();
-        // a plugin that runs a command offers no other until it is done
-        let busy: Vec<String> = self.plugin_tasks.iter().map(|t| t.plugin.id().to_owned()).collect();
+        // a plugin that runs a command offers no other until it is done, but
+        // for those it says may run alongside
         let mut plugin_pick: Option<(Arc<dyn FolderPlugin>, String)> = None;
         let mut disconnect: Option<PathBuf> = None;
         let mut plugin_settings = false;
@@ -5872,7 +5896,7 @@ const CONFLICT_DEFAULT: usize = 2;
                     ui.label(RichText::new(name.as_str()).small().weak());
                     for c in commands {
                         let button = egui::Button::new(c.label.as_str()).shortcut_text(self.plugins.key_text(plugin.id(), &c.id));
-                        if ui.add_enabled(!busy.iter().any(|b| b == plugin.id()), button).clicked() {
+                        if ui.add_enabled(alongside.get(plugin.id()).is_none_or(|a| a.contains(&c.id)), button).clicked() {
                             plugin_pick = Some((plugin.clone(), c.id.clone()));
                             ui.close_menu();
                         }
@@ -6198,14 +6222,15 @@ fn accent_choice(ui: &mut egui::Ui, label: &str, theme: egui::Theme, slot: &mut 
 }
 
 /// The color behind an item marked `m` (folders compared): amber for
-/// different, green for only here; none for the same and for placeholders
-/// (those are greyed instead).
+/// different, green for only here (and for an item the plugin is sure
+/// about); none for the same and for placeholders (those are greyed
+/// instead).
 fn mark_fill(m: sal_plugin_api::ItemMark, dark: bool) -> Option<Color32> {
     use sal_plugin_api::ItemMark;
     let a = if dark { 13 } else { 16 };
     match m {
         ItemMark::Different | ItemMark::Newer | ItemMark::Older => Some(Color32::from_rgba_unmultiplied(230, 160, 30, a)),
-        ItemMark::OnlyHere => Some(Color32::from_rgba_unmultiplied(60, 180, 90, a)),
+        ItemMark::OnlyHere | ItemMark::Confirmed => Some(Color32::from_rgba_unmultiplied(60, 180, 90, a)),
         ItemMark::Same | ItemMark::Missing => None,
     }
 }
@@ -10722,6 +10747,9 @@ mod tests {
         fn commands(&self) -> Vec<plugins::Command> {
             vec![plugins::Command { id: "format".into(), label: "Format…".into() }, plugins::Command { id: "eject".into(), label: "Eject…".into() }]
         }
+        fn alongside(&self) -> Vec<String> {
+            vec!["open".into()]
+        }
         fn item_commands(&self) -> Option<Vec<plugins::Command>> {
             Some(vec![plugins::Command { id: "eject".into(), label: "Eject the tape…".into() }])
         }
@@ -10740,7 +10768,10 @@ mod tests {
         fn mkdir(&self, _: &Path, _: &str, _: &mut sal_plugin_api::Progress) -> std::io::Result<()> {
             Err(std::io::ErrorKind::Unsupported.into())
         }
-        fn run(&self, _: &str, _: &plugins::Values) -> std::io::Result<plugins::Reply> {
+        fn run(&self, command: &str, _: &plugins::Values) -> std::io::Result<plugins::Reply> {
+            if command == "open" {
+                return Ok(plugins::Reply::Done);
+            }
             for n in 1.. {
                 *self.step.lock().unwrap() = format!("step {n}");
                 if self.stopped.load(std::sync::atomic::Ordering::Relaxed) {
@@ -10842,6 +10873,17 @@ mod tests {
         ui.app.run_plugin_command(&ctx, a.clone(), "more".into(), plugins::Values::new());
         assert_eq!(ui.app.plugin_tasks.len(), 2, "the busy plugin's second command waits");
         assert!(ui.app.status.contains("still working"), "{}", ui.app.status);
+        // but one it says may run alongside runs, and holds nothing up
+        ui.app.run_plugin_command(&ctx, a.clone(), "open".into(), plugins::Values::new());
+        assert_eq!(ui.app.plugin_tasks.len(), 3, "a command alongside runs");
+        assert!(ui.app.plugin_tasks[2].alongside);
+        let until = Instant::now() + Duration::from_secs(10);
+        while ui.app.plugin_tasks.len() == 3 {
+            assert!(Instant::now() < until, "the command alongside didn't end");
+            ui.frames(1);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ui.app.plugin_busy("tapes"), "the main command goes on");
         // what they do comes in through `activity` of the empty root
         let until = Instant::now() + Duration::from_secs(10);
         while !ui.app.plugin_tasks.iter().all(|t| t.activity.lock().unwrap().text.starts_with("step")) {
