@@ -7070,6 +7070,7 @@ impl App {
             self.transitions = Some(animated(self.cfg.animations));
         }
         self.pace(ctx, drew);
+        keep_min_size(ctx);
         if crate::debuglog::full() {
             let (events, closing) = ctx.input(|i| (i.events.clone(), i.viewport().close_requested()));
             crate::debuglog::input(&events, "", false, &|p| self.debug_target(p));
@@ -7088,6 +7089,31 @@ impl App {
             crate::debuglog::end_frame();
         }
     }
+}
+
+/// The main window back to its smallest size (`crate::MIN_WINDOW`) when it
+/// is smaller and not minimized: a Remote Desktop reconnect can leave it a
+/// sliver of a window, past what a drag could make.
+fn keep_min_size(ctx: &egui::Context) {
+    let (rect, minimized, maximized, fullscreen) = ctx.input(|i| {
+        let v = i.viewport();
+        (v.inner_rect, v.minimized, v.maximized, v.fullscreen)
+    });
+    let Some(rect) = rect else { return };
+    if minimized != Some(false) || maximized == Some(true) || fullscreen == Some(true) {
+        return;
+    }
+    if let Some(want) = grown_to_min(rect.size()) {
+        crate::debuglog::write(format!("··· window   {:.0}×{:.0} is too small: {:.0}×{:.0}", rect.width(), rect.height(), want.x, want.y));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+    }
+}
+
+/// `size` grown to the main window's smallest, if it is smaller (by more
+/// than the rounding of a scaled screen).
+fn grown_to_min(size: egui::Vec2) -> Option<egui::Vec2> {
+    let min = egui::Vec2::from(crate::MIN_WINDOW);
+    (size.x < min.x - 1.0 || size.y < min.y - 1.0).then(|| size.max(min))
 }
 
 /// The shortest time between frames without vsync: about 60 a second.
@@ -7497,6 +7523,18 @@ mod tests {
     //! Headless UI tests: real frames, real keyboard events, no OS window.
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_shrunk_window_grows_back_to_its_smallest() {
+        let v = egui::vec2;
+        // the sliver a Remote Desktop reconnect left
+        assert_eq!(grown_to_min(v(24.0, 36.0)), Some(v(640.0, 400.0)));
+        // only the side that is too small
+        assert_eq!(grown_to_min(v(1200.0, 120.0)), Some(v(1200.0, 400.0)));
+        // big enough, or off only by a scaled screen's rounding
+        assert_eq!(grown_to_min(v(1200.0, 760.0)), None);
+        assert_eq!(grown_to_min(v(639.5, 399.4)), None);
+    }
 
     thread_local! {
         /// Files handed to Windows to open (see `shell_open`).

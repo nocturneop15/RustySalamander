@@ -53,6 +53,12 @@ use eframe::egui;
 use sal_ui::fonts;
 
 /// Whether frames wait for the screen's refresh (vsync), chosen at start.
+/// The main window's smallest size (points): both panels with a few
+/// columns, the menu and the bottom buttons still fit. Windows itself keeps
+/// a drag from going smaller; `App::keep_min_size` brings it back when
+/// Windows shrinks it some other way (a Remote Desktop reconnect).
+pub const MIN_WINDOW: [f32; 2] = [640.0, 400.0];
+
 static VSYNC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// Whether frames wait for the screen's refresh: on a local screen yes, in
@@ -116,7 +122,7 @@ fn main() -> eframe::Result<()> {
         .with_title(title)
         .with_icon(sal_ui::icon::program())
         .with_inner_size([1200.0, 760.0])
-        .with_min_inner_size([640.0, 400.0])
+        .with_min_inner_size(MIN_WINDOW)
         // the program takes drops itself (dnd.rs): where, and copy or move
         .with_drag_and_drop(false);
     if gdiwin::chosen() {

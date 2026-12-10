@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.21-beta (2026-12-10)
+
+- **Fixed:** the main window no longer stays a sliver after a Remote Desktop reconnect (or anything else that shrinks it past what a drag could): smaller than 640×400 and not minimized, it grows back to that size, only on the side that is too small.
+
 ## 0.9.20-beta (2026-12-05)
 
 - **A plugin's quick commands run while it works:** a plugin can name commands that may run while another of its commands is running (plugin interface 11, `FolderPlugin::alongside`), such as opening its connection or searching what it keeps; the Plugins menu, the context menu and their shortcuts offer those while the long command runs, and the long command keeps its progress and its Cancel in the status bar. LTO Catalog opens and searches its catalog during a backup this way. The others still wait, as before.
