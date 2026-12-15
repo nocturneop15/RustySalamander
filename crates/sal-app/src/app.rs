@@ -7145,7 +7145,29 @@ impl App {
             }
             if crate::debuglog::full() && since < Duration::from_secs(1) && ctx.input(|i| !i.events.is_empty()) {
                 let drew = drew.map(|s| crate::debuglog::ms(Duration::from_secs_f32(s))).unwrap_or_else(|| "?".into());
-                crate::debuglog::write(format!("··· pace     {} since the last frame, which took {drew} to make and draw", crate::debuglog::ms(since)));
+                // the wheel and touchpad events of the frame: many at once
+                // after a gap means they waited for the program; one means
+                // none came meanwhile
+                let scroll = ctx.input(|i| {
+                    let wheel: Vec<String> = i
+                        .events
+                        .iter()
+                        .filter_map(|e| match e {
+                            egui::Event::MouseWheel { unit, delta, .. } => Some(format!("{:.2}{}", delta.y, match unit {
+                                egui::MouseWheelUnit::Point => "pt",
+                                egui::MouseWheelUnit::Line => "ln",
+                                egui::MouseWheelUnit::Page => "pg",
+                            })),
+                            _ => None,
+                        })
+                        .collect();
+                    if wheel.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; scroll {} event(s) [{}], moved {:.1} pt", wheel.len(), wheel.join(" "), i.smooth_scroll_delta.y)
+                    }
+                });
+                crate::debuglog::write(format!("··· pace     {} since the last frame, which took {drew} to make and draw{scroll}", crate::debuglog::ms(since)));
             }
         }
         self.last_frame = Some(Instant::now());
