@@ -11,11 +11,19 @@
 //!   `<id>-<version>-api<interface>.zip`, offered only for an interface
 //!   version this program has.
 //!
-//! **Official plugins not installed yet** are offered too: the list of them,
-//! [`OFFICIAL`] in the program's repository, is read from its main branch
-//! at each check, so a new plugin reaches every program as soon as it is
-//! on the list and released, without a new program. A plugin the user
-//! turned down ([`Offer::declined`]) isn't offered by the check at start.
+//! **Plugins not installed yet** are offered in Settings → Plugins
+//! (`crate::plugindlg`), not by the check: the official ones from the list
+//! [`OFFICIAL`] in the program's repository, read from its main branch (and
+//! kept in `plugins\.official.toml` for when GitHub can't be reached), so a
+//! new plugin reaches every program as soon as it is on the list and
+//! released; and the plugins of repositories the user added, each described
+//! by its [`MANIFEST`]. A plugin installed for the first time is unpacked
+//! into its folder and loaded at once; a repository that publishes a signing
+//! key has every later download checked against it ([`verify_signature`]).
+//!
+//! An uninstalled plugin is taken away at the next start
+//! ([`uninstall_at_start`]): its folder goes to `plugins\.uninstalled`, from
+//! where installing it again brings back what it saved ([`restore_saved`]).
 //!
 //! The changelog of an update is read from the repository at the release's
 //! tag: the sections between the installed version and the new one.
@@ -59,20 +67,65 @@ pub const STAGED: &str = ".updates";
 /// The list of official plugins, in [`REPO`] on its main branch.
 pub const OFFICIAL: &str = "plugins/official.toml";
 
-/// An official plugin, as [`OFFICIAL`] describes it.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+/// What a repository with a plugin of its own has at its root, describing
+/// the plugin as [`OFFICIAL`] describes the official ones (one plugin, no
+/// `[[plugin]]` table), with the signing key, if the repository signs its
+/// releases.
+pub const MANIFEST: &str = "rustysalamander-plugin.toml";
+
+/// The copy of [`OFFICIAL`] kept in the plugins folder, for when GitHub
+/// can't be reached.
+pub const OFFICIAL_CACHE: &str = ".official.toml";
+
+/// Where uninstalled plugins wait in the plugins folder, with what they
+/// saved.
+pub const UNINSTALLED: &str = ".uninstalled";
+
+/// A plugin as [`OFFICIAL`] or a repository's [`MANIFEST`] describes it.
+#[derive(Debug, Clone, PartialEq, Default, serde::Deserialize)]
 pub struct Official {
     /// Its id, which is also its folder in `plugins` ("ftp").
     pub id: String,
-    /// What the tags of its releases start with ("ftp-v").
+    /// What the tags of its releases start with ("ftp-v"); empty for
+    /// `<id>-v`.
+    #[serde(default)]
     pub tag: String,
     /// Its changelog's path in the repository.
     #[serde(default)]
     pub changelog: String,
     /// Its name and a sentence about it, by language code ("en", "cs").
+    #[serde(default)]
     pub name: BTreeMap<String, String>,
     #[serde(default)]
     pub description: BTreeMap<String, String>,
+    /// The repository its releases are in (`owner/name`); empty for the
+    /// program's ([`REPO`]).
+    #[serde(default)]
+    pub repo: String,
+    /// The minisign public key its releases are signed with (the base64
+    /// line of a `minisign.pub`); empty when they aren't signed.
+    #[serde(default)]
+    pub key: String,
+}
+
+impl Official {
+    /// The repository its releases are in.
+    pub fn repo(&self) -> &str {
+        if self.repo.is_empty() {
+            REPO
+        } else {
+            &self.repo
+        }
+    }
+
+    /// What the tags of its releases start with.
+    pub fn tag(&self) -> String {
+        if self.tag.is_empty() {
+            format!("{}-v", self.id)
+        } else {
+            self.tag.clone()
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -81,27 +134,59 @@ struct OfficialList {
     plugin: Vec<Official>,
 }
 
+/// Whether `id` can be a plugin's id: a folder name of lowercase letters,
+/// digits and `-`.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('-') && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 /// The official plugins in the text of [`OFFICIAL`]; ids that can't be a
 /// folder name are left out.
 pub fn parse_official(text: &str) -> Result<Vec<Official>, String> {
     let list: OfficialList = toml::from_str(text).map_err(|e| format!("{OFFICIAL}: {e}"))?;
-    Ok(list.plugin.into_iter().filter(|p| !p.id.is_empty() && p.id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')).collect())
+    Ok(list.plugin.into_iter().filter(|p| valid_id(&p.id)).collect())
+}
+
+/// The plugin a repository's [`MANIFEST`] describes; its releases are in
+/// `repo`, whatever the file says.
+pub fn parse_manifest(text: &str, repo: &str) -> Result<Official, String> {
+    let mut p: Official = toml::from_str(text).map_err(|e| format!("{MANIFEST}: {e}"))?;
+    if !valid_id(&p.id) {
+        return Err(format!("{MANIFEST}: the id \"{}\" can't be a plugin's (lowercase letters, digits and -)", p.id));
+    }
+    if p.name.is_empty() {
+        p.name.insert("en".into(), p.id.clone());
+    }
+    if !p.key.is_empty() {
+        minisign_verify::PublicKey::from_base64(p.key.trim()).map_err(|e| format!("{MANIFEST}: the key can't be read ({e})"))?;
+    }
+    p.repo = repo.to_owned();
+    Ok(p)
+}
+
+/// `owner/name` from what the user typed: that itself, or the address of
+/// the repository on GitHub (`https://github.com/owner/name`, with `.git` or
+/// a page in it after the name).
+pub fn parse_repo(text: &str) -> Option<String> {
+    let t = text.trim().trim_end_matches('/');
+    let t = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://")).unwrap_or(t);
+    let t = t.strip_prefix("www.").unwrap_or(t);
+    let rest = t.strip_prefix("github.com/").unwrap_or(t);
+    // an address names more than the repository: its first two parts
+    let is_address = rest.len() != t.len();
+    let mut parts = rest.split('/');
+    let (owner, name) = (parts.next()?, parts.next()?);
+    if !is_address && parts.next().is_some() {
+        return None;
+    }
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    let ok = |s: &str| !s.is_empty() && s != "." && s != ".." && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.');
+    (ok(owner) && ok(name)).then(|| format!("{owner}/{name}"))
 }
 
 /// The text for the language `lang`, else English, else any.
-fn in_language(texts: &BTreeMap<String, String>, lang: &str) -> String {
+pub fn in_language(texts: &BTreeMap<String, String>, lang: &str) -> String {
     texts.get(lang).or_else(|| texts.get("en")).or_else(|| texts.values().next()).cloned().unwrap_or_default()
-}
-
-/// What the check offers besides updates: the official plugins that aren't
-/// in `plugins` (the plugins folder) yet, named in `lang`, except those in
-/// `declined`.
-#[derive(Debug, Clone, Default)]
-pub struct Offer {
-    pub plugins: PathBuf,
-    pub lang: String,
-    /// Plugins the user turned down (by id).
-    pub declined: Vec<String>,
 }
 
 /// A release newer than what is installed.
@@ -120,6 +205,9 @@ pub struct Release {
     /// The zip's SHA-256 as GitHub gives it (`digest`, lowercase hex);
     /// empty for releases from before GitHub had it.
     pub asset_sha256: String,
+    /// The zip's minisign signature (an asset named like it, with
+    /// `.minisig` after), if the release has one.
+    pub signature_url: String,
     /// The program versions a plugin release works with, from its notes
     /// ([`program_range`]); empty for no limit.
     pub program_min: String,
@@ -154,21 +242,20 @@ pub enum Target {
     Plugin { id: String, name: String, dir: PathBuf },
 }
 
-/// Something installed that has a newer release, or an official plugin
-/// not installed yet ([`Update::new`]).
+/// Something installed that has a newer release, or a plugin to install
+/// (its `current` empty).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Update {
     pub target: Target,
-    /// The version installed; empty for a new plugin.
+    /// The version installed; empty for a plugin not installed yet.
     pub current: String,
-    /// A plugin not installed yet, offered from the official list.
-    pub new: bool,
-    /// What a new plugin does (from the official list); empty otherwise.
-    pub about: String,
     pub release: Release,
     /// The repository, and the changelog's path in it ("" for none).
     pub repo: String,
     pub changelog: String,
+    /// The minisign public key the zip must be signed with; empty when no
+    /// signature is asked for.
+    pub key: String,
 }
 
 impl Update {
@@ -198,6 +285,8 @@ pub struct PluginSource {
     pub dir: PathBuf,
     pub version: String,
     pub source: sal_plugin_api::host::Source,
+    /// The key its repository was pinned to ([`Update::key`]); empty for none.
+    pub key: String,
 }
 
 /// The updates found (empty when everything is up to date).
@@ -211,13 +300,12 @@ pub struct Check {
 }
 
 impl Check {
-    /// Look for updates of the program and of `plugins`, and for the
-    /// official plugins `offer` says, on a thread.
-    pub fn start(ctx: &egui::Context, manual: bool, plugins: Vec<PluginSource>, offer: Option<Offer>) -> Check {
+    /// Look for updates of the program and of `plugins` on a thread.
+    pub fn start(ctx: &egui::Context, manual: bool, plugins: Vec<PluginSource>) -> Check {
         let result = Arc::new(Mutex::new(None));
         let (out, ctx) = (result.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let r = check(&plugins, offer.as_ref(), &mut |repo| releases(repo), &mut official_list);
+            let r = check(&plugins, &mut |repo| releases(repo));
             crate::debuglog::write(format!("update check: {r:?}"));
             *out.lock().unwrap() = Some(r);
             ctx.request_repaint();
@@ -232,7 +320,7 @@ impl Check {
 }
 
 /// The release list of a repository, as the GitHub API sends it.
-fn releases(repo: &str) -> Result<String, String> {
+pub fn releases(repo: &str) -> Result<String, String> {
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=100");
     let mut body = Vec::new();
     http_get(&url, "application/vnd.github+json", &mut |chunk, _| {
@@ -242,9 +330,9 @@ fn releases(repo: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// The text of [`OFFICIAL`] on the main branch.
-fn official_list() -> Result<String, String> {
-    let url = format!("https://raw.githubusercontent.com/{REPO}/main/{OFFICIAL}");
+/// A text file from a repository's default branch.
+fn raw_file(repo: &str, path: &str) -> Result<String, String> {
+    let url = format!("https://raw.githubusercontent.com/{repo}/HEAD/{path}");
     let mut body = Vec::new();
     http_get(&url, "text/plain", &mut |chunk, _| {
         body.extend_from_slice(chunk);
@@ -253,18 +341,50 @@ fn official_list() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// Look for updates of the program and of `plugins`, and for the official
-/// plugins not installed yet when `offer` is given; `list` fetches the
-/// release list of a repository (once per repository), `official` the list
-/// of official plugins. A repository that can't be read leaves its plugins
-/// out, and an official list that can't be read leaves out new plugins;
-/// only when nothing could be checked is that an error.
-pub fn check(
-    plugins: &[PluginSource],
-    offer: Option<&Offer>,
-    list: &mut dyn FnMut(&str) -> Result<String, String>,
-    official: &mut dyn FnMut() -> Result<String, String>,
-) -> CheckResult {
+/// The text of [`OFFICIAL`] on the main branch.
+pub fn official_list() -> Result<String, String> {
+    raw_file(REPO, OFFICIAL)
+}
+
+/// The text of the [`MANIFEST`] of the repository `repo`.
+pub fn manifest(repo: &str) -> Result<String, String> {
+    raw_file(repo, MANIFEST).map_err(|e| format!("{MANIFEST}: {e}"))
+}
+
+/// The official plugins: the list `fetch` reads, kept in [`OFFICIAL_CACHE`]
+/// in `plugins`; when it can't be read, the copy kept last time, and
+/// whether that copy is what was used (`true`).
+pub fn official_cached(plugins: Option<&Path>, fetch: &mut dyn FnMut() -> Result<String, String>) -> (Result<Vec<Official>, String>, bool) {
+    let cache = plugins.map(|p| p.join(OFFICIAL_CACHE));
+    let fetched = fetch().and_then(|text| parse_official(&text).map(|list| (text, list)));
+    match fetched {
+        Ok((text, list)) => {
+            if let Some(cache) = &cache {
+                // a copy for next time; a write that fails only loses that
+                if fs::read_to_string(cache).ok().as_deref() != Some(text.as_str()) {
+                    let tmp = cache.with_extension("toml.partial");
+                    if fs::write(&tmp, &text).and_then(|()| fs::rename(&tmp, cache)).is_err() {
+                        let _ = fs::remove_file(&tmp);
+                    }
+                }
+            }
+            (Ok(list), false)
+        }
+        Err(e) => match cache.and_then(|c| fs::read_to_string(c).ok()).map(|t| parse_official(&t)) {
+            Some(Ok(list)) => {
+                crate::debuglog::write(format!("the official plugins: {e}; the copy from last time is shown"));
+                (Ok(list), true)
+            }
+            _ => (Err(e), false),
+        },
+    }
+}
+
+/// Look for updates of the program and of `plugins`; `list` fetches the
+/// release list of a repository (once per repository). A repository that
+/// can't be read leaves its plugins out; only when nothing could be
+/// checked is that an error.
+pub fn check(plugins: &[PluginSource], list: &mut dyn FnMut(&str) -> Result<String, String>) -> CheckResult {
     let mut lists: BTreeMap<String, Result<String, String>> = BTreeMap::new();
     let mut get = |repo: &str| lists.entry(repo.to_owned()).or_insert_with(|| list(repo)).clone();
     let mut found = Vec::new();
@@ -274,11 +394,10 @@ pub fn check(
         Ok(Some(release)) => found.push(Update {
             target: Target::Program,
             current: env!("CARGO_PKG_VERSION").into(),
-            new: false,
-            about: String::new(),
             release,
             repo: REPO.into(),
             changelog: "CHANGELOG.md".into(),
+            key: String::new(),
         }),
         Ok(None) => {}
         Err(e) => error = Some(e),
@@ -293,11 +412,10 @@ pub fn check(
                 found.push(Update {
                     target: Target::Plugin { id: p.id.clone(), name: p.name.clone(), dir: p.dir.clone() },
                     current: p.version.clone(),
-                    new: false,
-                    about: String::new(),
                     release,
                     repo: p.source.repo.clone(),
                     changelog: p.source.changelog.clone(),
+                    key: p.key.clone(),
                 });
             }
             Ok(None) => checked_any = true,
@@ -305,34 +423,6 @@ pub fn check(
                 crate::debuglog::write(format!("update check of {}: {e}", p.id));
                 error.get_or_insert(e);
             }
-        }
-    }
-    if let Some(offer) = offer {
-        match official().and_then(|text| parse_official(&text)) {
-            Ok(list) => {
-                for o in list {
-                    // installed (loaded or not), waiting for the next start, or turned down
-                    let dir = offer.plugins.join(&o.id);
-                    if plugins.iter().any(|p| p.id == o.id) || dir.exists() || offer.plugins.join(STAGED).join(&o.id).exists() || offer.declined.contains(&o.id) {
-                        continue;
-                    }
-                    let id = o.id.clone();
-                    match get(REPO).and_then(|json| newest(&json, &o.tag, "0.0.0-0", &|name| plugin_zip(&id, name))) {
-                        Ok(Some(release)) => found.push(Update {
-                            target: Target::Plugin { id: o.id.clone(), name: in_language(&o.name, &offer.lang), dir },
-                            current: String::new(),
-                            new: true,
-                            about: in_language(&o.description, &offer.lang),
-                            release,
-                            repo: REPO.into(),
-                            changelog: o.changelog.clone(),
-                        }),
-                        Ok(None) => {}
-                        Err(e) => crate::debuglog::write(format!("update check of the new plugin {id}: {e}")),
-                    }
-                }
-            }
-            Err(e) => crate::debuglog::write(format!("the official plugins: {e}")),
         }
     }
     match error {
@@ -349,7 +439,7 @@ fn program_zip(name: &str) -> bool {
 
 /// Whether `name` is a zip of the plugin `id` built for an interface this
 /// program has: `<id>-<version>-api<n>.zip`.
-fn plugin_zip(id: &str, name: &str) -> bool {
+pub fn plugin_zip(id: &str, name: &str) -> bool {
     let Some(rest) = name.strip_prefix(&format!("{id}-")).and_then(|r| r.strip_suffix(".zip")) else { return false };
     let Some((_, api)) = rest.rsplit_once("-api") else { return false };
     api.parse::<u32>().is_ok_and(|n| (abi::MIN_VERSION..=abi::VERSION).contains(&n))
@@ -378,6 +468,8 @@ pub fn newest(json: &str, prefix: &str, current: &str, accept: &dyn Fn(&str) -> 
         }
         let assets = r["assets"].as_array().map(Vec::as_slice).unwrap_or_default();
         let Some(zip) = assets.iter().find(|a| a["name"].as_str().is_some_and(accept)) else { continue };
+        let sig_name = format!("{}.minisig", zip["name"].as_str().unwrap_or_default());
+        let signature = assets.iter().find(|a| a["name"].as_str() == Some(sig_name.as_str()));
         let (program_min, program_max) = program_range(r["body"].as_str().unwrap_or_default());
         let release = Release {
             program_min,
@@ -389,6 +481,7 @@ pub fn newest(json: &str, prefix: &str, current: &str, accept: &dyn Fn(&str) -> 
             asset_url: zip["browser_download_url"].as_str().unwrap_or_default().to_owned(),
             asset_size: zip["size"].as_u64().unwrap_or(0),
             asset_sha256: zip["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).unwrap_or_default().to_ascii_lowercase(),
+            signature_url: signature.and_then(|s| s["browser_download_url"].as_str()).unwrap_or_default().to_owned(),
         };
         best = Some((v, release));
     }
@@ -457,7 +550,7 @@ pub fn changelog(ctx: &egui::Context, update: &Update) -> Changelog {
                 body.extend_from_slice(c);
                 Ok(())
             })
-            .map(|()| changes_between(&String::from_utf8_lossy(&body), if u.new { "0.0.0-0" } else { &u.current }, &u.release.version))
+            .map(|()| changes_between(&String::from_utf8_lossy(&body), if u.current.is_empty() { "0.0.0-0" } else { &u.current }, &u.release.version))
         };
         *slot.lock().unwrap() = Some(r);
         ctx.request_repaint();
@@ -503,6 +596,13 @@ pub enum Progress {
     },
     /// A plugin's update waits for the next start.
     Staged,
+    /// A plugin installed for the first time, in its folder `dir`: it can be
+    /// loaded now. `restored` are the files it saved before it was
+    /// uninstalled, brought back.
+    Installed {
+        dir: PathBuf,
+        restored: Vec<String>,
+    },
     Failed(String),
 }
 
@@ -521,8 +621,19 @@ pub enum How {
 }
 
 /// Download and install `update` on a background thread: the program as
-/// `how` says, a plugin staged for the next start.
+/// `how` says, a plugin staged for the next start, or one not installed yet
+/// straight into its folder.
 pub fn install(ctx: &egui::Context, update: Update, how: How) -> Install {
+    install_with(ctx, update, how, false)
+}
+
+/// [`install`] a plugin; with `restore`, what it saved before it was
+/// uninstalled comes back (from [`UNINSTALLED`]).
+pub fn install_plugin(ctx: &egui::Context, update: Update, restore: bool) -> Install {
+    install_with(ctx, update, How::InPlace, restore)
+}
+
+fn install_with(ctx: &egui::Context, update: Update, how: How, restore: bool) -> Install {
     let release = update.release.clone();
     let state = Arc::new(Mutex::new(Progress::Downloading { done: 0, total: release.asset_size }));
     let (out, ctx) = (state.clone(), ctx.clone());
@@ -550,6 +661,8 @@ pub fn install(ctx: &egui::Context, update: Update, how: How) -> Install {
                     }
                     target
                 }
+                // not there yet: straight into its folder, nothing of it runs
+                Target::Plugin { dir, .. } if !dir.exists() => dir.clone(),
                 Target::Plugin { dir, .. } => staged_dir(dir).ok_or("the plugin's folder is unknown")?,
             };
             // a download cut or spoilt on the way is tried once more
@@ -557,6 +670,17 @@ pub fn install(ctx: &egui::Context, update: Update, how: How) -> Install {
                 crate::debuglog::write(format!("update: download failed ({e}), trying again"));
                 download(&release, &set)
             })?;
+            if !update.key.is_empty() {
+                if release.signature_url.is_empty() {
+                    return Err(format!("{} signs its releases, but this one has no signature ({}.minisig)", update.repo, release.asset));
+                }
+                let mut sig = Vec::new();
+                http_get(&release.signature_url, "application/octet-stream", &mut |c, _| {
+                    sig.extend_from_slice(c);
+                    Ok(())
+                })?;
+                verify_signature(&update.key, &zip, &String::from_utf8_lossy(&sig)).map_err(|e| format!("{}: {e}", release.asset))?;
+            }
             set(Progress::Unpacking);
             // one install of this program at a time (they wait their turn:
             // the lock below is the same file for all of them, and would make
@@ -577,6 +701,26 @@ pub fn install(ctx: &egui::Context, update: Update, how: How) -> Install {
                     let app = sal_core::config::app_dir().ok_or("the program's folder is unknown")?;
                     let copied = install_new_folder(&zip, &target, &app, own)?;
                     Ok(Progress::Done { folder: target, copied, in_place: false })
+                }
+                (Target::Plugin { dir, .. }, _) if *dir == target => {
+                    // another install may have made it meanwhile
+                    if target.exists() {
+                        return Err(format!("{} already exists.", target.display()));
+                    }
+                    if let Some(parent) = target.parent() {
+                        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+                    }
+                    unpack_plugin(&zip, &target)?;
+                    let saved = target.parent().zip(target.file_name()).map(|(p, n)| p.join(UNINSTALLED).join(n));
+                    let restored = match saved.filter(|s| restore && s.is_dir()) {
+                        Some(saved) => {
+                            let copied = restore_saved(&saved, &target).map_err(|e| format!("{}: {e}", saved.display()))?;
+                            let _ = fs::remove_dir_all(&saved);
+                            copied
+                        }
+                        None => Vec::new(),
+                    };
+                    Ok(Progress::Installed { dir: target, restored })
                 }
                 (Target::Plugin { .. }, _) => {
                     clear_staged(&target)?;
@@ -1409,6 +1553,93 @@ fn copy_own(old: &Path, new: &Path, copied: &mut Vec<String>) -> io::Result<()> 
     Ok(())
 }
 
+/// Whether `sig` (the text of a `.minisig` file) is a signature of `data`
+/// by the minisign public key `key` (base64); if not, why.
+pub fn verify_signature(key: &str, data: &[u8], sig: &str) -> Result<(), String> {
+    let key = minisign_verify::PublicKey::from_base64(key.trim()).map_err(|e| format!("the signing key can't be read ({e})"))?;
+    let sig = minisign_verify::Signature::decode(sig).map_err(|e| format!("its signature can't be read ({e})"))?;
+    key.verify(data, &sig, false).map_err(|_| "its signature doesn't match: it isn't what the repository's owner published".to_owned())
+}
+
+/// Take away the plugins uninstalled last time: each folder in `plugins`
+/// goes to [`UNINSTALLED`] (replacing an older copy there), or is deleted
+/// with what it saved (in multi-user mode also its folder in
+/// `%APPDATA%`). An update of it waiting for this start goes too. Returns
+/// the folders done; one that can't be moved (another running copy of the
+/// program has it loaded) is tried again next time.
+pub fn uninstall_at_start(plugins: &Path, list: &[sal_core::config::Uninstall]) -> Vec<String> {
+    let mut done = Vec::new();
+    for u in list {
+        // only a folder directly in `plugins`
+        if !valid_folder(&u.folder) {
+            done.push(u.folder.clone());
+            continue;
+        }
+        let dir = plugins.join(&u.folder);
+        let staged = plugins.join(STAGED).join(&u.folder);
+        if staged.exists() {
+            let _ = fs::remove_dir_all(&staged);
+        }
+        let r = if !dir.exists() {
+            Ok(())
+        } else if u.delete {
+            let data = sal_plugin_api::data_dir(&dir);
+            fs::remove_dir_all(&dir).map(|()| {
+                if data != dir {
+                    let _ = fs::remove_dir_all(&data);
+                }
+            })
+        } else {
+            let aside = plugins.join(UNINSTALLED).join(&u.folder);
+            let _ = fs::remove_dir_all(&aside);
+            fs::create_dir_all(plugins.join(UNINSTALLED)).and_then(|()| fs::rename(&dir, &aside))
+        };
+        match r {
+            Ok(()) => done.push(u.folder.clone()),
+            Err(e) => crate::debuglog::write(format!("uninstalling the plugin {}: {e}; tried again next time", dir.display())),
+        }
+    }
+    done
+}
+
+/// Whether `name` is a plugin folder's name: one part, not hidden.
+fn valid_folder(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && Path::new(name).components().count() == 1 && matches!(Path::new(name).components().next(), Some(Component::Normal(_)))
+}
+
+/// Copy what a plugin saved in `old` (its folder before it was
+/// uninstalled) into `new` (the folder of the same plugin installed again):
+/// every file but the plugin's own (`.spl`, `.dll`, `.exe`, its
+/// translations) and those the new one brings. Returns the files copied.
+pub fn restore_saved(old: &Path, new: &Path) -> io::Result<Vec<String>> {
+    fn walk(old: &Path, new: &Path, rel: &Path, copied: &mut Vec<String>) -> io::Result<()> {
+        for de in fs::read_dir(old.join(rel))?.flatten() {
+            let rel = rel.join(de.file_name());
+            if de.file_type()?.is_dir() {
+                if !(rel.parent() == Some(Path::new("")) && de.file_name() == "lang") {
+                    walk(old, new, &rel, copied)?;
+                }
+                continue;
+            }
+            let ext = rel.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let to = new.join(&rel);
+            if matches!(ext.as_str(), "spl" | "dll" | "exe") || to.exists() {
+                continue;
+            }
+            if let Some(dir) = to.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            fs::copy(old.join(&rel), &to)?;
+            copied.push(rel.to_string_lossy().into_owned());
+        }
+        Ok(())
+    }
+    let mut copied = Vec::new();
+    walk(old, new, Path::new(""), &mut copied)?;
+    copied.sort();
+    Ok(copied)
+}
+
 /// A relative path from a zip entry name, or `None` for names that would
 /// leave the folder ("..", absolute paths, drive letters).
 fn safe_path(name: &str) -> Option<PathBuf> {
@@ -1629,42 +1860,35 @@ mod tests {
         );
         let source = |tag: &str| sal_plugin_api::host::Source { repo: "me/rs".into(), tag: tag.into(), changelog: "plugins/x/CHANGELOG.md".into() };
         let plugins = [
-            PluginSource { id: "viewer".into(), name: "Prohlížeč".into(), dir: PathBuf::from(r"C:\rs\plugins\viewer"), version: "0.5.0".into(), source: source("viewer-v") },
-            PluginSource { id: "search".into(), name: "Hledání".into(), dir: PathBuf::from(r"C:\rs\plugins\search"), version: "9.0.0".into(), source: source("search-v") },
+            PluginSource { id: "viewer".into(), name: "Prohlížeč".into(), dir: PathBuf::from(r"C:\rs\plugins\viewer"), version: "0.5.0".into(), source: source("viewer-v"), key: "K".into() },
+            PluginSource { id: "search".into(), name: "Hledání".into(), dir: PathBuf::from(r"C:\rs\plugins\search"), version: "9.0.0".into(), source: source("search-v"), key: String::new() },
         ];
         let mut asked = Vec::new();
-        let found = check(&plugins, None, &mut |repo| {
+        let found = check(&plugins, &mut |repo| {
             asked.push(repo.to_owned());
             if repo == REPO {
                 Err("offline".into())
             } else {
                 Ok(json.clone())
             }
-        }, &mut || unreachable!("no offer, no list"))
+        })
         .unwrap();
         assert_eq!(asked, [REPO, "me/rs"], "each repository once");
         assert_eq!(found.len(), 1, "the program's list failed, the search plugin is up to date");
         let u = &found[0];
         assert_eq!((u.name(), u.current.as_str(), u.release.version.as_str(), u.release.tag.as_str()), ("Prohlížeč", "0.5.0", "0.6.0", "viewer-v0.6.0"));
         assert_eq!(u.release.asset, format!("viewer-0.6.0-api{}.zip", abi::VERSION), "not the zip for a newer interface");
+        assert_eq!(u.key, "K", "the key its repository was pinned to");
         // nothing could be read: an error
-        assert_eq!(check(&plugins, None, &mut |_| Err("offline".into()), &mut || Err("offline".into())).unwrap_err(), "offline");
+        assert_eq!(check(&plugins, &mut |_| Err("offline".into())).unwrap_err(), "offline");
         assert!(!plugin_zip("viewer", "viewer-0.6.0.zip") && !plugin_zip("viewer", "viewerx-0.6.0-api5.zip"));
     }
 
-    /// Official plugins not installed yet are offered, named in the user's
-    /// language; installed, waiting, turned down or unreleased ones aren't.
+    /// The official list is kept for when GitHub can't be reached; a
+    /// repository's own description reads, its id checked; what the user
+    /// types names a repository.
     #[test]
-    fn new_official_plugins() {
-        let json = format!(
-            r#"[
-            {{"tag_name": "ftp-v0.1.0-alpha", "draft": false, "html_url": "f", "body": "<!-- rustysalamander-program: 0.9.2-beta .. -->", "assets": [{{"name": "ftp-0.1.0-alpha-api{now}.zip", "browser_download_url": "fz", "size": 5}}]}},
-            {{"tag_name": "scp-v0.6.0-alpha", "draft": false, "html_url": "s", "assets": [{{"name": "scp-0.6.0-alpha-api{now}.zip", "browser_download_url": "sz", "size": 4}}]}},
-            {{"tag_name": "gone-v1.0.0", "draft": false, "html_url": "g", "assets": [{{"name": "gone-1.0.0-api{now}.zip", "browser_download_url": "gz", "size": 1}}]}},
-            {{"tag_name": "staged-v1.0.0", "draft": false, "html_url": "w", "assets": [{{"name": "staged-1.0.0-api{now}.zip", "browser_download_url": "wz", "size": 1}}]}}
-        ]"#,
-            now = abi::VERSION
-        );
+    fn official_list_manifests_and_repositories() {
         let official = r#"
             # comment
             [[plugin]]
@@ -1675,24 +1899,9 @@ mod tests {
             description = { en = "Servers.", cs = "Servery." }
 
             [[plugin]]
-            id = "scp"
-            tag = "scp-v"
-            name = { en = "SCP" }
-
-            [[plugin]]
-            id = "unreleased"
-            tag = "unreleased-v"
-            name = { en = "Not yet" }
-
-            [[plugin]]
-            id = "gone"
-            tag = "gone-v"
-            name = { en = "Turned down" }
-
-            [[plugin]]
-            id = "staged"
-            tag = "staged-v"
-            name = { en = "Waiting" }
+            id = "lto"
+            repo = "me/RustySalamander-LTOCatalog"
+            name = { en = "LTO" }
 
             [[plugin]]
             id = "../evil"
@@ -1701,45 +1910,138 @@ mod tests {
         "#;
         let t = tempfile::tempdir().unwrap();
         let dir = t.path().join("plugins");
-        fs::create_dir_all(dir.join(STAGED).join("staged")).unwrap();
-        let scp = PluginSource {
-            id: "scp".into(),
-            name: "SCP".into(),
-            dir: dir.join("scp"),
-            version: "0.6.0-alpha".into(),
-            source: sal_plugin_api::host::Source { repo: REPO.into(), tag: "scp-v".into(), changelog: String::new() },
-        };
-        let offer = Offer { plugins: dir.clone(), lang: "cs".into(), declined: vec!["gone".into()] };
-        let mut lists = 0;
-        let found = check(
-            &[scp],
-            Some(&offer),
-            &mut |_| {
-                lists += 1;
-                Ok(json.clone())
-            },
-            &mut || Ok(official.to_owned()),
-        )
-        .unwrap();
-        assert_eq!(lists, 1, "the repository is read once");
-        assert_eq!(found.len(), 1, "{found:?}");
-        let u = &found[0];
-        assert!(u.new && u.current.is_empty());
-        assert_eq!((u.name(), u.about.as_str(), u.release.version.as_str()), ("FTP / SFTP (cz)", "Servery.", "0.1.0-alpha"));
-        assert_eq!(u.target, Target::Plugin { id: "ftp".into(), name: "FTP / SFTP (cz)".into(), dir: dir.join("ftp") });
-        assert_eq!(u.release.program_min, "0.9.2-beta");
-        // in a language the list lacks: English
-        let en = Offer { lang: "de".into(), ..offer.clone() };
-        let found = check(&[], Some(&en), &mut |_| Ok(json.clone()), &mut || Ok(official.to_owned())).unwrap();
-        assert!(found.iter().any(|u| u.name() == "FTP / SFTP" && u.about == "Servers."));
-        // the list unreadable: updates still come, without new plugins
-        let found = check(&[], Some(&offer), &mut |_| Ok(json.clone()), &mut || Err("offline".into())).unwrap();
-        assert!(found.is_empty());
-        // a plugin folder already there counts as installed
-        fs::create_dir_all(dir.join("ftp")).unwrap();
-        let found = check(&[], Some(&offer), &mut |_| Ok(json.clone()), &mut || Ok(official.to_owned())).unwrap();
-        assert!(!found.iter().any(|u| u.name().starts_with("FTP")));
+        fs::create_dir_all(&dir).unwrap();
+        // no list, no copy: an error
+        let (list, cached) = official_cached(Some(&dir), &mut || Err("offline".into()));
+        assert_eq!((list, cached), (Err("offline".to_owned()), false));
+        // read: kept
+        let (list, cached) = official_cached(Some(&dir), &mut || Ok(official.to_owned()));
+        let list = list.unwrap();
+        assert!(!cached);
+        assert_eq!(list.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["ftp", "lto"], "an id that can't be a folder is left out");
+        assert_eq!((list[0].repo(), list[0].tag().as_str()), (REPO, "ftp-v"));
+        assert_eq!((list[1].repo(), list[1].tag().as_str()), ("me/RustySalamander-LTOCatalog", "lto-v"), "its own repository; the tag from its id");
+        assert_eq!(in_language(&list[0].name, "cs"), "FTP / SFTP (cz)");
+        assert_eq!(in_language(&list[0].description, "de"), "Servers.", "English for a language the list lacks");
+        // offline: the copy
+        let (again, cached) = official_cached(Some(&dir), &mut || Err("offline".into()));
+        assert_eq!((again.unwrap(), cached), (list.clone(), true));
+        // a list that doesn't read doesn't replace the copy
+        let (bad, _) = official_cached(Some(&dir), &mut || Ok("[[plugin]]\nid = 1".into()));
+        assert_eq!(bad.unwrap(), list);
         assert!(parse_official("[[plugin]]\nid = 1").is_err());
+        assert!(!dir.join(format!("{OFFICIAL_CACHE}.partial")).exists());
+
+        // a repository's own plugin
+        let m = parse_manifest("id = \"mine\"\nname = { en = \"Mine\" }\nrepo = \"other/repo\"\n", "me/mine").unwrap();
+        assert_eq!((m.id.as_str(), m.repo(), m.tag().as_str(), m.key.as_str()), ("mine", "me/mine", "mine-v", ""), "the repository it was read from");
+        assert_eq!(in_language(&parse_manifest("id = \"x\"", "me/x").unwrap().name, "en"), "x", "named by its id when it gives no name");
+        assert!(parse_manifest("id = \"../x\"", "me/x").unwrap_err().contains("can't be a plugin's"));
+        assert!(parse_manifest("id = \"Upper\"", "me/x").is_err());
+        assert!(parse_manifest("name = \"no id\"", "me/x").is_err());
+        assert!(parse_manifest("id = \"x\"\nkey = \"not a key\"", "me/x").unwrap_err().contains("key"));
+        let (key, _) = test_key();
+        assert_eq!(parse_manifest(&format!("id = \"x\"\nkey = \"{key}\""), "me/x").unwrap().key, key);
+
+        // what the user types
+        for (typed, repo) in [
+            ("me/plugin", Some("me/plugin")),
+            ("  me/plugin  ", Some("me/plugin")),
+            ("https://github.com/me/plugin", Some("me/plugin")),
+            ("https://github.com/me/plugin.git", Some("me/plugin")),
+            ("github.com/me/plugin/releases/tag/x-v1", Some("me/plugin")),
+            ("https://www.github.com/me/my_plugin.rs/", Some("me/my_plugin.rs")),
+            ("me", None),
+            ("me/plugin/more", None),
+            ("../x", None),
+            ("me/..", None),
+            ("me/plu gin", None),
+            ("", None),
+        ] {
+            assert_eq!(parse_repo(typed).as_deref(), repo, "{typed:?}");
+        }
+    }
+
+    /// A key pair made with minisign (`minisign -G`, no password) for the
+    /// tests: the public key, and a signature of `b"plugin zip"` by it.
+    fn test_key() -> (&'static str, &'static str) {
+        (TEST_PUBLIC_KEY, TEST_SIGNATURE)
+    }
+
+    const TEST_PUBLIC_KEY: &str = "RWQfPGVal9H7x50qQhVK3z5H7PRBkujCkLwbTZTYCgHVDzHJHuV1ZlgA";
+    const OTHER_PUBLIC_KEY: &str = "RWQ5qfQAN5KghunqznrOTCKrwkn7zkityrOBFaZDd7nZ51O1oCS8xVG4";
+    const TEST_SIGNATURE: &str = "untrusted comment: signature from minisign secret key\n\
+        RUQfPGVal9H7x/XQRIiNlCdh5y8jqnLBX5wvcE6RUTqzYOBJwUHXostFXOHBsDSD9xTXZZ/ZJKowlF22luXKLC22rNVqzuVjego=\n\
+        trusted comment: timestamp:1765800000\tfile:x-1.0.0-api11.zip\thashed\n\
+        MHHzgZNOvBlQ41EdR9Tk+vMvCgDoxHiH76UfKkmHXaxEDrSvz9+K0gK0lEuaelFFmY5SruVGaZJppNEuAdjJCg==\n";
+
+    /// Only a signature by the repository's key, of exactly that zip, passes.
+    #[test]
+    fn signatures() {
+        let (key, sig) = test_key();
+        assert_eq!(verify_signature(key, b"plugin zip", sig), Ok(()));
+        assert!(verify_signature(key, b"plugin zap", sig).unwrap_err().contains("doesn't match"));
+        assert!(verify_signature(OTHER_PUBLIC_KEY, b"plugin zip", sig).is_err(), "another key");
+        assert!(verify_signature(key, b"plugin zip", "nonsense").unwrap_err().contains("can't be read"));
+        assert!(verify_signature("nonsense", b"plugin zip", sig).unwrap_err().contains("key"));
+        // the signature is found next to its zip in a release
+        let json = format!(
+            r#"[{{"tag_name": "x-v1.0.0", "draft": false, "html_url": "p", "assets": [
+                {{"name": "x-1.0.0-api{now}.zip.minisig", "browser_download_url": "sig", "size": 1}},
+                {{"name": "x-1.0.0-api{now}.zip", "browser_download_url": "zip", "size": 2}}]}}]"#,
+            now = abi::VERSION
+        );
+        let r = newest(&json, "x-v", "0.0.0-0", &|n| plugin_zip("x", n)).unwrap().unwrap();
+        assert_eq!((r.asset_url.as_str(), r.signature_url.as_str()), ("zip", "sig"));
+        let r = newest(&json.replace(".zip.minisig", ".zip.sig"), "x-v", "0.0.0-0", &|n| plugin_zip("x", n)).unwrap().unwrap();
+        assert_eq!(r.signature_url, "", "no signature");
+    }
+
+    /// An uninstalled plugin's folder is put aside (or deleted) at the next
+    /// start, its waiting update with it; installing it again brings back
+    /// what it saved, not its old program files.
+    #[test]
+    fn uninstall_and_bring_back() {
+        use sal_core::config::Uninstall;
+        let t = tempfile::tempdir().unwrap();
+        let plugins = t.path().join("plugins");
+        for id in ["ftp", "scp", "gone"] {
+            fs::create_dir_all(plugins.join(id).join("lang")).unwrap();
+            fs::write(plugins.join(id).join(format!("{id}.spl")), "old dll").unwrap();
+            fs::write(plugins.join(id).join("lang").join("cs.toml"), "old").unwrap();
+            fs::write(plugins.join(id).join("known_hosts"), "saved").unwrap();
+        }
+        fs::create_dir_all(plugins.join("ftp").join("data")).unwrap();
+        fs::write(plugins.join("ftp").join("data").join("last.toml"), "saved too").unwrap();
+        fs::create_dir_all(plugins.join(STAGED).join("ftp")).unwrap();
+        fs::create_dir_all(plugins.join(UNINSTALLED).join("ftp")).unwrap();
+        fs::write(plugins.join(UNINSTALLED).join("ftp").join("older"), "x").unwrap();
+        let list = [
+            Uninstall { folder: "ftp".into(), delete: false },
+            Uninstall { folder: "scp".into(), delete: true },
+            Uninstall { folder: "never-there".into(), delete: false },
+            Uninstall { folder: "..".into(), delete: true },
+            Uninstall { folder: ".updates".into(), delete: true },
+        ];
+        let done = uninstall_at_start(&plugins, &list);
+        assert_eq!(done, ["ftp", "scp", "never-there", "..", ".updates"], "all done, the bad names dropped");
+        assert!(!plugins.join("ftp").exists() && !plugins.join("scp").exists());
+        assert!(plugins.join("gone").exists() && plugins.exists() && plugins.join(STAGED).exists(), "nothing else touched");
+        assert!(!plugins.join(STAGED).join("ftp").exists(), "its waiting update went too");
+        let aside = plugins.join(UNINSTALLED).join("ftp");
+        assert_eq!(fs::read_to_string(aside.join("known_hosts")).unwrap(), "saved");
+        assert!(!aside.join("older").exists(), "the older copy replaced");
+        assert!(!plugins.join(UNINSTALLED).join("scp").exists(), "deleted");
+        // installed again
+        let new = plugins.join("ftp");
+        fs::create_dir_all(new.join("lang")).unwrap();
+        fs::write(new.join("ftp.spl"), "new dll").unwrap();
+        fs::write(new.join("lang").join("cs.toml"), "new").unwrap();
+        let copied = restore_saved(&aside, &new).unwrap();
+        assert_eq!(copied, ["data\\last.toml", "known_hosts"]);
+        assert_eq!(fs::read_to_string(new.join("ftp.spl")).unwrap(), "new dll");
+        assert_eq!(fs::read_to_string(new.join("lang").join("cs.toml")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(new.join("data").join("last.toml")).unwrap(), "saved too");
     }
 
     /// The official list in the repository reads, and names every plugin

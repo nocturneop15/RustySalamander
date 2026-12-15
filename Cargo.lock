@@ -2055,6 +2055,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "minisign-verify"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3379,7 +3385,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "sal-app"
-version = "0.9.22-beta"
+version = "0.9.23-beta"
 dependencies = [
  "chrono",
  "eframe",
@@ -3387,6 +3393,7 @@ dependencies = [
  "egui_extras",
  "flate2",
  "log",
+ "minisign-verify",
  "raw-window-handle",
  "sal-core",
  "sal-plugin-api",
@@ -3407,7 +3414,7 @@ dependencies = [
 
 [[package]]
 name = "sal-core"
-version = "0.9.22-beta"
+version = "0.9.23-beta"
 dependencies = [
  "encoding_rs",
  "serde",
@@ -3429,7 +3436,7 @@ dependencies = [
 
 [[package]]
 name = "sal-plugin-api"
-version = "0.9.22-beta"
+version = "0.9.23-beta"
 
 [[package]]
 name = "sal-plugin-compare"
@@ -3506,7 +3513,7 @@ dependencies = [
 
 [[package]]
 name = "sal-soft"
-version = "0.9.22-beta"
+version = "0.9.23-beta"
 dependencies = [
  "egui",
  "png",
@@ -3514,7 +3521,7 @@ dependencies = [
 
 [[package]]
 name = "sal-ui"
-version = "0.9.22-beta"
+version = "0.9.23-beta"
 dependencies = [
  "ab_glyph",
  "egui",
@@ -3523,7 +3530,7 @@ dependencies = [
 
 [[package]]
 name = "sal-window"
-version = "0.9.22-beta"
+version = "0.9.23-beta"
 dependencies = [
  "bincode",
  "egui",

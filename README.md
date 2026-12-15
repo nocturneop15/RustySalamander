@@ -275,9 +275,9 @@ At start-up the program asks GitHub whether newer releases exist, of the program
 
 **A plugin:** **Update now** downloads it into `plugins\.updates`; it replaces the plugin's files when the program starts again (**Restart now** does that at once). What the plugin saved in its folder stays. A plugin is only offered in a build for an interface version this program has. A plugin release made for other program versions (its notes say which) is shown greyed, with the reason, and can't be installed.
 
-**Update all** appears when more than one update can be installed: it starts all of them at once (not the greyed ones, and no new plugins).
+**Update all** appears when more than one update can be installed: it starts all of them at once (not the greyed ones).
 
-**New official plugins:** the check also reads the list of official plugins (`plugins/official.toml` on the main branch) and offers each one that isn't installed, with a sentence about it: **Install** downloads it like a plugin update, and the next start adds it. A new plugin thus reaches every program as soon as it is released and listed, without a new program. **Don't offer** leaves it out of the check at start (`declined_plugins` in `config.toml`); Help → Check for updates still shows it.
+**New plugins:** Settings → Plugins lists every plugin, installed or not: the official ones (from `plugins/official.toml` on the main branch, kept in `plugins\.official.toml` for when GitHub can't be reached) and those of GitHub repositories you add (**Add repository…**; each describes its plugin in `rustysalamander-plugin.toml`, see [docs/PLUGINS.md](docs/PLUGINS.md)). **Install** downloads one and turns it on at once; **Uninstall…** removes one at the next start, keeping what it saved for a later install unless you say otherwise. A new official plugin thus reaches every program as soon as it is released and listed, without a new program. Plugins from repositories you add aren't checked by RustySalamander; when such a repository signs its releases (minisign), the program keeps its key at the first install and refuses downloads not signed with it.
 
 **Plugins for other program versions:** a plugin can say which RustySalamander versions it works with. One made for a newer program, or phased out before this one, isn't loaded; Settings → Plugins lists it with the reason.
 

@@ -39,6 +39,7 @@ mod icons;
 mod keymap;
 mod panel;
 mod pluginwin;
+mod plugindlg;
 mod plugins;
 mod rawkeys;
 mod results;

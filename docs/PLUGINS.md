@@ -401,9 +401,24 @@ A plugin has its **own version** (`Plugin::VERSION`), apart from the program's, 
 
 **Its notes** say which program versions it works with, so the update check knows before downloading: a line `<!-- rustysalamander-program: <PROGRAM_MIN> .. <PROGRAM_MAX> -->` (either side empty for no limit; no line, no limit). An update the running program is outside of is shown greyed, with the reason, and isn't installed by Update all.
 
-**Installing:** the zip is unpacked into `plugins\.updates\<folder>`, and the next start copies it over the plugin's folder before the plugins are loaded (the DLL is in use while the program runs). Files the plugin saved in its folder stay.
+**Installing:** the zip is unpacked into `plugins\.updates\<folder>`, and the next start copies it over the plugin's folder before the plugins are loaded (the DLL is in use while the program runs). Files the plugin saved in its folder stay. A plugin installed for the first time (Settings → Plugins → **Install**) goes straight into `plugins\<id>` and is loaded at once, with no restart.
 
-**Official plugins** are listed in `plugins/official.toml` in this repository: id, tag, changelog, and the name and a sentence about it per language. The update check (from RustySalamander 0.9.2-beta) reads that file from the main branch and offers each listed plugin that isn't installed, from its newest release, as a **new plugin**: Install stages it like an update, and the next start adds it. So a new official plugin reaches programs already out there by being released and added to the list; no new program is needed. The user can turn an offer down (**Don't offer**, kept as `declined_plugins` in `config.toml`); the check at start then leaves it out, and Help → Check for updates still shows it. A plugin folder that is there, loaded or not, counts as installed. A test (`the_official_list_matches_the_plugins`) checks the list against the plugins' own `UPDATES`.
+**Settings → Plugins** lists every plugin: those installed, the official ones, and those of repositories the user added, each marked **Official** or **Custom**, installed or not, on or off. The one selected shows on the right, with Install, Update to … and Uninstall…, and its settings (the files it opens, its shortcuts, its state). **Uninstall** turns the plugin off at once; the next start moves its folder to `plugins\.uninstalled\<folder>` (or deletes it, with what it saved, when the user ticks that), and installing it again offers to bring back what it saved.
+
+**Official plugins** are listed in `plugins/official.toml` in this repository: id, tag, changelog, the name and a sentence about it per language, and `repo` (`owner/name`) when its releases are in a repository of its own rather than this one. Settings → Plugins reads that file from the main branch (and keeps a copy as `plugins\.official.toml` for when GitHub can't be reached), so a new official plugin reaches programs already out there by being released and added to the list; no new program is needed. (Programs from 0.9.2-beta to 0.9.22-beta offered the listed plugins in the update window instead.) A test (`the_official_list_matches_the_plugins`) checks the list against the plugins' own `UPDATES`.
+
+**A plugin in a repository of your own:** put a file `rustysalamander-plugin.toml` at the root of its GitHub repository, describing the plugin as `official.toml` describes one (without `[[plugin]]`):
+
+```toml
+id = "mytool"                       # its folder in plugins; lowercase letters, digits, -
+tag = "mytool-v"                    # what its release tags start with (default: <id>-v)
+changelog = "CHANGELOG.md"          # its changelog in the repository
+name = { en = "My tool", cs = "Můj nástroj" }
+description = { en = "Does one thing well." }
+key = "RWQ…"                        # optional: the minisign public key its releases are signed with
+```
+
+Release it like an official plugin (tags `<tag><version>`, a zip `<id>-<version>-api<interface>.zip`, the program range in the notes), with `UPDATES` pointing at the repository. A user adds the repository in Settings → Plugins → **Add repository…** (`owner/name` or its address); the plugin is then listed as Custom, marked as not checked by RustySalamander, and installing it asks once. **Signing** is optional but recommended: sign each zip with [minisign](https://jedisct1.github.io/minisign/) (`minisign -S -m mytool-1.0.0-api11.zip`) and attach the `.minisig` file next to the zip in the release. With a `key` in `rustysalamander-plugin.toml`, the program keeps that key at the first install from the repository and from then on installs and updates only zips with a valid signature by it; a key that changes later is refused, as the repository may then be in someone else's hands.
 
 ## Errors, progress and cancelling
 

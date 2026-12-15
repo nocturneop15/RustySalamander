@@ -226,32 +226,6 @@ const AUTOSAVE_AFTER: Duration = Duration::from_secs(1);
 /// How long after a failed save it is tried again.
 const AUTOSAVE_RETRY: Duration = Duration::from_secs(30);
 
-/// A plugin as Settings shows it.
-struct PluginRow {
-    id: String,
-    name: String,
-    description: String,
-    file: String,
-    /// Its own version and the interface it was built for.
-    version: String,
-    /// The viewers and editors it registers, one line each.
-    openers: Vec<String>,
-    /// Running (its status) or why it couldn't start.
-    state: Result<String, String>,
-    /// Its commands that can have keys.
-    keys: Vec<PluginKeyRow>,
-    /// Every command has the plugin's own keys.
-    keys_default: bool,
-}
-
-/// A plugin's command in Settings → Plugins: its keys, each with what
-/// else it is bound to.
-struct PluginKeyRow {
-    command: String,
-    label: String,
-    keys: Vec<(String, Vec<String>)>,
-}
-
 /// The command a configurable shortcut runs.
 fn action_cmd(a: Action) -> Cmd {
     match a {
@@ -498,6 +472,8 @@ pub struct App {
     dialog_keys: Vec<(Key, Modifiers)>,
     /// A look for a new release, until its answer is shown.
     update_check: Option<crate::update::Check>,
+    /// Settings → Plugins: what it selected, read and is installing.
+    plugin_dlg: crate::plugindlg::PluginDialog,
     /// The results window of a plugin's connection (search results).
     results: Option<crate::results::ResultsWin>,
     /// The results kept in this session, oldest first: each one's
@@ -966,7 +942,13 @@ impl App {
             apply_animations(ctx, cfg.animations);
             sal_ui::apply_accent(ctx, cfg.accent_light, cfg.accent_dark);
         });
-        let plugins = time("startup: plugins", || Plugins::load(&cfg.disabled_plugins));
+        let mut plugins = time("startup: plugins", || Plugins::load(&cfg.disabled_plugins, &cfg.uninstall_plugins));
+        // uninstalled at this start; one that couldn't be is tried again
+        // next time, and stays off meanwhile
+        cfg.uninstall_plugins.retain(|u| !plugins.uninstalled.contains(&u.folder));
+        if !cfg.uninstall_plugins.is_empty() {
+            plugins.start(&off_plugins(&plugins, &cfg));
+        }
         if crate::debuglog::enabled() {
             let names: Vec<&str> = plugins.active.iter().map(|p| p.id()).collect();
             crate::debuglog::write(format!("startup: plugins running {names:?}, failed {:?}, unusable {:?}", plugins.errors, plugins.broken));
@@ -979,12 +961,13 @@ impl App {
         let languages = time("startup: language list", crate::i18n::available);
         let active = usize::from(cfg.right_active);
         // the headless tests never go online
-        let update_check = (cfg.check_updates && !cfg!(test)).then(|| crate::update::Check::start(ctx, false, update_sources(&plugins), update_offer(&cfg, false)));
+        let update_check = (cfg.check_updates && !cfg!(test)).then(|| crate::update::Check::start(ctx, false, update_sources(&plugins, &cfg)));
         App {
             cfg,
             autosave: None,
             dialog_keys: Vec::new(),
             update_check,
+            plugin_dlg: Default::default(),
             results: None,
             kept_results: Vec::new(),
             suffix_edit: None,
@@ -1050,7 +1033,7 @@ impl App {
     /// Plugins turned on or off (Settings): start them again; a panel inside
     /// an archive whose plugin is off now goes to the archive's folder.
     fn apply_plugins(&mut self) {
-        self.plugins.start(&self.cfg.disabled_plugins);
+        self.plugins.start(&off_plugins(&self.plugins, &self.cfg));
         let hidden = self.vis();
         let active = self.plugins.active.clone();
         // a plugin turned off ended its connections and results
@@ -1075,6 +1058,19 @@ impl App {
                     let _ = p.load(&dir, hidden, name.as_deref());
                 }
             }
+        }
+    }
+
+    /// Load the plugin just installed into `dir` (Settings → Plugins), and
+    /// start it unless it is off.
+    fn add_plugin(&mut self, dir: &Path) {
+        let off = off_plugins(&self.plugins, &self.cfg);
+        match self.plugins.add(dir, &off) {
+            Ok(name) => {
+                crate::debuglog::write(format!("plugin installed: {name} in {}", dir.display()));
+                self.apply_plugins();
+            }
+            Err(e) => self.error(trf("The plugin installed in {dir} can't be used: {error}", &[("dir", &display_path(dir)), ("error", &e)])),
         }
     }
 
@@ -2475,7 +2471,7 @@ impl App {
                 Ok(())
             }
             Cmd::CheckUpdates => {
-                self.update_check = Some(crate::update::Check::start(ctx, true, update_sources(&self.plugins), update_offer(&self.cfg, true)));
+                self.update_check = Some(crate::update::Check::start(ctx, true, update_sources(&self.plugins, &self.cfg)));
                 Ok(())
             }
             Cmd::Find => match self.plugins.get("search").cloned() {
@@ -4130,16 +4126,11 @@ impl App {
                 let staged = states.iter().any(|s| matches!(s, Some(Progress::Staged)));
                 let ready = startable(rows, &states);
                 let (mut open_page, mut start, mut toggle_log, mut run_new, mut restart) = (None, None, None, None, false);
-                let (mut update_all, mut decline) = (false, None);
+                let mut update_all = false;
                 // the program's choice: (row, in place, own plugins)
                 let mut how: Option<(usize, bool, bool)> = None;
                 let app_folder = sal_core::config::app_dir().map(|d| display_path(&d)).unwrap_or_default();
-                let title = match (rows.iter().all(|r| r.update.new), rows.len() == 1) {
-                    (true, true) => tr("New plugin available"),
-                    (true, false) => tr("New plugins available"),
-                    (false, true) => tr("Update available"),
-                    (false, false) => tr("Updates available"),
-                };
+                let title = if rows.len() == 1 { tr("Update available") } else { tr("Updates available") };
                 dw.modal().show(ctx, &mut self.dialog_places, "update", title, 560.0, &mut enter, &mut escape, &mut |ui| {
                     for (i, (row, state)) in rows.iter().zip(&states).enumerate() {
                         let u = &row.update;
@@ -4147,18 +4138,11 @@ impl App {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(u.name()).strong());
-                                if u.new {
-                                    ui.label(trf("new plugin, version {new}", &[("new", &u.release.version)]));
-                                } else {
-                                    ui.label(trf("{current} → {new}", &[("current", &u.current), ("new", &u.release.version)]));
-                                }
+                                ui.label(trf("{current} → {new}", &[("current", &u.current), ("new", &u.release.version)]));
                                 if ui.link(tr("Release page")).on_hover_text(u.release.page.as_str()).clicked() {
                                     open_page = Some(u.release.page.clone());
                                 }
                             });
-                            if !u.about.is_empty() {
-                                ui.label(u.about.as_str());
-                            }
                             let plugin = matches!(u.target, Target::Plugin { .. });
                             // a plugin made for other program versions is shown, greyed
                             let fits = u.fits();
@@ -4171,9 +4155,6 @@ impl App {
                                         if ui.add_enabled(!running && fits.is_ok(), egui::Button::new(action)).clicked() {
                                             start = Some(i);
                                         }
-                                        if u.new && ui.button(tr("Don't offer")).on_hover_text(tr("Not offered again when RustySalamander starts; Help → Check for updates still shows it")).clicked() {
-                                            decline = Some(i);
-                                        }
                                     }
                                 });
                             };
@@ -4181,14 +4162,12 @@ impl App {
                                 None => {
                                     if let Err(why) = &fits {
                                         ui.colored_label(ui.visuals().warn_fg_color, trf("This version can't be installed here: it {why}.", &[("why", why)]));
-                                    } else if u.new {
-                                        ui.label(tr("Install downloads it; it is added when RustySalamander starts again."));
                                     } else if plugin {
                                         ui.label(tr("Update now downloads it; it is installed when RustySalamander starts again. What the plugin saved stays."));
                                     } else {
                                         program_choice(ui, i, row, &app_folder, &mut how);
                                     }
-                                    offer(ui, Some(if u.new { tr("Install") } else { tr("Update now") }));
+                                    offer(ui, Some(tr("Update now")));
                                 }
                                 Some(Progress::Downloading { done, total }) => {
                                     ui.label(trf("Downloading… {done} of {total}", &[("done", &format_size(*done)), ("total", &format_size(*total))]));
@@ -4221,7 +4200,8 @@ impl App {
                                         }
                                     });
                                 }
-                                Some(Progress::Staged) => {
+                                // a plugin not installed before: in place, used from the next start
+                                Some(Progress::Staged | Progress::Installed { .. }) => {
                                     ui.label(tr("Downloaded. It is installed when RustySalamander starts again."));
                                     offer(ui, None);
                                 }
@@ -4300,17 +4280,6 @@ impl App {
                         self.error(format!("{page}: {e}"));
                     }
                 }
-                if let Some(i) = decline {
-                    if let Target::Plugin { id, .. } = &rows[i].update.target {
-                        if !self.cfg.declined_plugins.contains(id) {
-                            self.cfg.declined_plugins.push(id.clone());
-                        }
-                    }
-                    rows.remove(i);
-                    if rows.is_empty() {
-                        outcome = 2;
-                    }
-                }
                 if let Some((i, in_place, own)) = how.filter(|(i, ..)| *i < rows.len()) {
                     (rows[i].in_place, rows[i].own) = (in_place, own);
                 }
@@ -4333,13 +4302,7 @@ impl App {
                     }
                 }
                 let to_start: Vec<usize> = if update_all { update_all_set(rows, ready) } else { start.into_iter().collect() };
-                // nothing starts in the frame a row was taken away (the indexes moved)
-                let to_start = if decline.is_some() { Vec::new() } else { to_start };
                 for i in to_start {
-                    // installing one turned down before offers it again
-                    if let Target::Plugin { id, .. } = &rows[i].update.target {
-                        self.cfg.declined_plugins.retain(|d| d != id);
-                    }
                     if rows[i].update.target == Target::Program {
                         // the settings as they are now go to the new version
                         self.save_config();
@@ -4380,47 +4343,10 @@ impl App {
                 let mut go_multi_user = false;
                 let multi_user = sal_core::config::multi_user();
                 let settings_dir = sal_core::config::config_path().parent().map(display_path).unwrap_or_default();
-                // each plugin found: id, name, description, its file and its
-                // state: running (its status) or why it couldn't start
-                let plugin_rows: Vec<PluginRow> = self
-                    .plugins
-                    .found
-                    .iter()
-                    .map(|f| {
-                        let id = &f.info.id;
-                        let state = match (self.plugins.get(id), self.plugins.errors.iter().find(|(e, _)| e == id)) {
-                            (Some(p), _) => Ok(p.status()),
-                            (None, Some((_, e))) => Err(e.clone()),
-                            (None, None) => Ok(String::new()),
-                        };
-                        let openers = self.plugins.get(id).map(|p| p.openers()).unwrap_or_default();
-                        let openers = openers
-                            .iter()
-                            .map(|o| {
-                                let what = if o.kind == OpenKind::View { tr("Views (F3)") } else { tr("Edits (F4)") };
-                                format!("{what}: {} · {}", o.label, o.masks)
-                            })
-                            .collect();
-                        let version = trf("Version {version} · interface {interface}", &[("version", &f.info.version), ("interface", &f.info.interface)]);
-                        let pk = self.plugins.keys.iter().find(|k| k.plugin == *id);
-                        let keys = pk
-                            .map(|pk| {
-                                pk.list
-                                    .iter()
-                                    .map(|c| PluginKeyRow {
-                                        command: c.command.clone(),
-                                        label: c.label.clone(),
-                                        keys: pk.bindings(&c.command).into_iter().map(|b| (b.clone(), key_users(&cfg.shortcuts, &self.plugins, &b, Some((id, &c.command))))).collect(),
-                                    })
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        let keys_default = pk.is_none_or(|pk| pk.is_default());
-                        PluginRow { id: id.clone(), name: f.tr(&f.info.name), description: f.tr(&f.info.description), file: display_path(&f.file), version, openers, state, keys, keys_default }
-                    })
-                    .collect();
-                let broken_plugins: Vec<(String, String)> = self.plugins.broken.iter().map(|(f, e)| (display_path(f), e.clone())).collect();
-                let plugins_dir = plugins::plugins_dir().map(|d| display_path(&d)).unwrap_or_default();
+                // what Settings → Plugins shows
+                let plugin_env = plugin_env(&self.plugins, cfg, recording.as_ref(), (main_h - 330.0).max(260.0));
+                let plugin_dlg = &mut self.plugin_dlg;
+                let mut plugin_acts: Vec<crate::plugindlg::Act> = Vec::new();
                 let font_filter = &mut self.font_filter;
                 let dialog_keys = &self.dialog_keys;
                 let mut captured = false;
@@ -4820,90 +4746,7 @@ impl App {
                             });
                         }
                         SettingsTab::Plugins => {
-                            ui.label(RichText::new(tr("Plugins add optional features. A plugin that is off changes nothing; turning one on or off applies at once.")).weak());
-                            ui.label(RichText::new(trf("Plugins are found in {dir} when the program starts.", &[("dir", &plugins_dir)])).weak());
-                            ui.add_space(layout::GAP);
-                            if plugin_rows.is_empty() {
-                                ui.label(tr("No plugins found."));
-                            }
-                            for k in &plugin_rows {
-                                layout::group_frame(ui.style()).show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    let mut on = !cfg.disabled_plugins.contains(&k.id);
-                                    if ui.checkbox(&mut on, RichText::new(k.name.as_str()).strong()).on_hover_text(k.file.as_str()).changed() {
-                                        if on {
-                                            cfg.disabled_plugins.retain(|d| *d != k.id);
-                                        } else {
-                                            cfg.disabled_plugins.push(k.id.clone());
-                                        }
-                                        plugins_changed = true;
-                                    }
-                                    ui.label(k.description.as_str());
-                                    ui.label(RichText::new(k.version.as_str()).small().weak());
-                                    if on {
-                                        for o in &k.openers {
-                                            ui.label(RichText::new(o.as_str()).small().weak());
-                                        }
-                                    }
-                                    if on && !k.keys.is_empty() {
-                                        ui.add_space(layout::GAP_SMALL);
-                                        let warn = ui.visuals().error_fg_color;
-                                        layout::table_grid(("plugin_keys", k.id.as_str())).striped(true).num_columns(2).min_col_width(200.0).show(ui, |ui| {
-                                            ui.label(RichText::new(tr("Command")).small().weak());
-                                            ui.label(RichText::new(tr("Shortcuts (click to remove)")).small().weak());
-                                            ui.end_row();
-                                            for row in &k.keys {
-                                                ui.label(row.label.as_str());
-                                                ui.horizontal(|ui| {
-                                                    for (b, others) in &row.keys {
-                                                        let mut text = RichText::new(format!("{b} ×")).monospace();
-                                                        let tip = if others.is_empty() {
-                                                            tr("Click to remove").to_owned()
-                                                        } else {
-                                                            text = text.color(warn);
-                                                            format!(
-                                                                "{}\n{}\n{}",
-                                                                trf("Also bound to: {list}", &[("list", &others.join(", "))]),
-                                                                tr("The program's shortcuts win over a plugin's; of two plugins, the one listed first wins."),
-                                                                tr("Click to remove")
-                                                            )
-                                                        };
-                                                        if ui.add(egui::Button::new(text).small()).on_hover_text(tip).clicked() {
-                                                            edit = Some(KeyEdit::PluginRemove(k.id.clone(), row.command.clone(), b.clone()));
-                                                        }
-                                                    }
-                                                    if row.keys.is_empty() {
-                                                        ui.weak(tr("none"));
-                                                    }
-                                                    if *recording == Some(KeyTarget::Plugin(k.id.clone(), row.command.clone())) {
-                                                        ui.label(RichText::new(tr("press keys… (Esc cancels)")).italics());
-                                                    } else if ui.small_button(tr("+ Add…")).on_hover_text(tr("Record a custom shortcut")).clicked() {
-                                                        edit = Some(KeyEdit::PluginRecord(k.id.clone(), row.command.clone()));
-                                                    }
-                                                });
-                                                ui.end_row();
-                                            }
-                                        });
-                                        if ui.add_enabled(!k.keys_default, egui::Button::new(tr("Reset this plugin's shortcuts")).small()).clicked() {
-                                            edit = Some(KeyEdit::PluginReset(k.id.clone()));
-                                        }
-                                    }
-                                    match &k.state {
-                                        _ if !on => {}
-                                        Ok(status) if !status.is_empty() => {
-                                            ui.label(RichText::new(status.as_str()).small().weak());
-                                        }
-                                        Err(e) => {
-                                            ui.colored_label(ui.visuals().warn_fg_color, RichText::new(e.as_str()).small());
-                                        }
-                                        _ => {}
-                                    }
-                                });
-                                ui.add_space(layout::GAP);
-                            }
-                            for (file, why) in &broken_plugins {
-                                ui.colored_label(ui.visuals().warn_fg_color, RichText::new(trf("{file} can't be used: {why}", &[("file", file), ("why", why)])).small());
-                            }
+                            plugin_acts = plugin_dlg.show(ui, cfg, &plugin_env);
                         }
                         SettingsTab::Keyboard => {
                             let conflicts = keymap::conflicts(&cfg.shortcuts);
@@ -5057,15 +4900,35 @@ impl App {
                 if lang_changed {
                     crate::i18n::set_language(&self.cfg.language);
                 }
+                let mut restart = false;
+                for act in plugin_acts {
+                    use crate::plugindlg::Act;
+                    match act {
+                        Act::PluginsChanged => plugins_changed = true,
+                        Act::Installed(dir) => self.add_plugin(&dir),
+                        Act::KeyRemove(plugin, command, key) => edit = Some(KeyEdit::PluginRemove(plugin, command, key)),
+                        Act::KeyRecord(plugin, command) => edit = Some(KeyEdit::PluginRecord(plugin, command)),
+                        Act::KeyReset(plugin) => edit = Some(KeyEdit::PluginReset(plugin)),
+                        Act::Restart => restart = true,
+                        Act::Open(page) => {
+                            if let Err(e) = shell_open(Path::new(&page)) {
+                                self.error(format!("{page}: {e}"));
+                            }
+                        }
+                    }
+                }
                 if plugins_changed {
                     self.apply_plugins();
+                }
+                if restart {
+                    self.restart(ctx);
                 }
                 if go_multi_user {
                     outcome = 2;
                     ask_multi_user = true;
                 }
                 if check_now {
-                    self.update_check = Some(crate::update::Check::start(ctx, true, update_sources(&self.plugins), update_offer(&self.cfg, true)));
+                    self.update_check = Some(crate::update::Check::start(ctx, true, update_sources(&self.plugins, &self.cfg)));
                 }
                 if fonts_changed {
                     crate::fonts::install(ctx, &self.cfg.ui_font, &self.cfg.mono_font);
@@ -6307,7 +6170,7 @@ fn startable(rows: &[UpdateRow], states: &[Option<crate::update::Progress>]) -> 
     rows.iter()
         .zip(states)
         .enumerate()
-        .filter(|(_, (row, state))| !row.update.new && row.update.fits().is_ok() && matches!(state, None | Some(Progress::Failed(_))))
+        .filter(|(_, (row, state))| row.update.fits().is_ok() && matches!(state, None | Some(Progress::Failed(_))))
         .map(|(i, _)| i)
         .collect()
 }
@@ -6343,28 +6206,89 @@ fn program_choice(ui: &mut egui::Ui, i: usize, row: &UpdateRow, app_folder: &str
 }
 
 /// What the update check looks at for the plugins found: those that say
-/// where they are published.
-fn update_sources(plugins: &Plugins) -> Vec<crate::update::PluginSource> {
+/// where they are published (not those uninstalled), with the key their
+/// repository was pinned to.
+fn update_sources(plugins: &Plugins, cfg: &Config) -> Vec<crate::update::PluginSource> {
     plugins
         .found
         .iter()
+        .filter(|f| !uninstalling(f, cfg))
         .filter_map(|f| {
+            let source = f.info.updates.clone()?;
             Some(crate::update::PluginSource {
                 id: f.info.id.clone(),
                 name: f.tr(&f.info.name),
                 dir: f.dir().to_path_buf(),
                 version: f.info.version.clone(),
-                source: f.info.updates.clone()?,
+                key: cfg.plugin_keys.get(&source.repo).cloned().unwrap_or_default(),
+                source,
             })
         })
         .collect()
 }
 
-/// The official plugins the check offers when they aren't installed: all of
-/// them when asked for from the menu, else those not turned down.
-fn update_offer(cfg: &Config, manual: bool) -> Option<crate::update::Offer> {
-    let lang = if cfg.language.is_empty() { crate::i18n::system_language() } else { cfg.language.clone() };
-    Some(crate::update::Offer { plugins: plugins::plugins_dir()?, lang, declined: if manual { Vec::new() } else { cfg.declined_plugins.clone() } })
+/// Whether the plugin `f` was uninstalled (it goes at the next start).
+fn uninstalling(f: &plugins::Found, cfg: &Config) -> bool {
+    let folder = f.dir().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    f.dir().parent() == plugins::plugins_dir().as_deref() && cfg.uninstall_plugins.iter().any(|u| u.folder == folder)
+}
+
+/// The plugins not to run: those turned off, and those uninstalled.
+fn off_plugins(plugins: &Plugins, cfg: &Config) -> Vec<String> {
+    let mut off = cfg.disabled_plugins.clone();
+    off.extend(plugins.found.iter().filter(|f| uninstalling(f, cfg)).map(|f| f.info.id.clone()));
+    off
+}
+
+/// What Settings → Plugins is shown of the plugins: those found, those that
+/// can't be used, and the settings of each running one; `height` is how
+/// tall its list may be.
+fn plugin_env(plugins: &Plugins, cfg: &Config, recording: Option<&KeyTarget>, height: f32) -> crate::plugindlg::Env {
+    use crate::plugindlg::{Details, Env, KeyRow};
+    let details = plugins
+        .found
+        .iter()
+        .filter_map(|f| {
+            let id = &f.info.id;
+            let p = plugins.get(id)?;
+            let openers = p
+                .openers()
+                .iter()
+                .map(|o| {
+                    let what = if o.kind == OpenKind::View { tr("Views (F3)") } else { tr("Edits (F4)") };
+                    format!("{what}: {} · {}", o.label, o.masks)
+                })
+                .collect();
+            let pk = plugins.keys.iter().find(|k| k.plugin == *id);
+            let keys = pk
+                .map(|pk| {
+                    pk.list
+                        .iter()
+                        .map(|c| KeyRow {
+                            command: c.command.clone(),
+                            label: c.label.clone(),
+                            keys: pk.bindings(&c.command).into_iter().map(|b| (b.clone(), key_users(&cfg.shortcuts, plugins, &b, Some((id, &c.command))))).collect(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(Details { id: id.clone(), openers, status: p.status(), keys, keys_default: pk.is_none_or(|pk| pk.is_default()) })
+        })
+        .collect();
+    Env {
+        installed: plugins.found.iter().map(plugins::list::Installed::of).collect(),
+        broken: plugins.broken.clone(),
+        running: plugins.active.iter().map(|p| p.id().to_owned()).collect(),
+        errors: plugins.errors.clone(),
+        details,
+        plugins_dir: plugins::plugins_dir(),
+        lang: if cfg.language.is_empty() { crate::i18n::system_language() } else { cfg.language.clone() },
+        recording: match recording {
+            Some(KeyTarget::Plugin(p, c)) => Some((p.clone(), c.clone())),
+            _ => None,
+        },
+        height,
+    }
 }
 
 /// An update's changes in a temporary Markdown file named after it, under
@@ -6372,7 +6296,7 @@ fn update_offer(cfg: &Config, manual: bool) -> Option<crate::update::Offer> {
 fn changelog_file(update: &crate::update::Update, text: &str) -> Result<PathBuf, String> {
     let name = update.name();
     let version = &update.release.version;
-    let title = if update.new { format!("# {name} {version}") } else { format!("# {name} {} → {version}", update.current) };
+    let title = if update.current.is_empty() { format!("# {name} {version}") } else { format!("# {name} {} → {version}", update.current) };
     // a file name of the name, without what Windows forbids in one
     let safe: String = format!("{name} {version} changelog").chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '-' } else { c }).collect();
     let dir = plugins::temp_dir("changelog").map_err(|e| e.to_string())?;
@@ -9982,6 +9906,12 @@ mod tests {
         ui.last.as_ref()?.shapes.iter().find_map(|c| find(&c.shape, text))
     }
 
+    /// Click the text `text` as last drawn.
+    fn click_text(ui: &mut Ui, text: &str) {
+        let pos = text_pos(ui, text).unwrap_or_else(|| panic!("{text:?} isn't shown"));
+        click(ui, pos);
+    }
+
     fn click(ui: &mut Ui, pos: egui::Pos2) {
         ui.run(vec![Event::PointerMoved(pos)], Modifiers::NONE);
         let button = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
@@ -11119,6 +11049,96 @@ mod tests {
         assert!(!sal_core::config::multi_user(), "and switched nothing");
     }
 
+    /// Settings → Plugins lists every plugin with where it comes from,
+    /// whether it is installed and on; the selected one is shown on the
+    /// right. A custom plugin asks before it is installed; a repository is
+    /// added only when it names one. SNAPSHOT_DIR set: saved as plugins_*.png.
+    #[test]
+    fn plugins_tab() {
+        use crate::update::{Official, Release};
+        let t = tempfile::tempdir().unwrap();
+        let mut ui = Ui::new(t.path(), t.path());
+        crate::fonts::install(&ui.ctx, "", "");
+        ui.app.plugins = Plugins::default();
+        let release = |id: &str| Release {
+            version: "1.0.0".into(),
+            tag: format!("{id}-v1.0.0"),
+            page: format!("https://github.com/me/{id}/releases/tag/{id}-v1.0.0"),
+            asset: format!("{id}-1.0.0-api11.zip"),
+            asset_url: String::new(),
+            asset_size: 1_234_567,
+            asset_sha256: String::new(),
+            signature_url: String::new(),
+            program_min: String::new(),
+            program_max: String::new(),
+        };
+        let named = |id: &str, name: &str, about: &str| Official {
+            id: id.into(),
+            name: [("en".to_owned(), name.to_owned())].into(),
+            description: [("en".to_owned(), about.to_owned())].into(),
+            ..Default::default()
+        };
+        let mut mine = named("mine", "Mine", "A plugin of my own.");
+        mine.repo = "me/mine".into();
+        ui.app.plugin_dlg.catalog_for_test(crate::plugins::list::Catalog {
+            official: Some(Ok(vec![named("ftp", "FTP / SFTP", "Connects to servers."), named("lto", "LTO Catalog", "Tapes.")])),
+            cached: false,
+            repos: vec![("me/mine".into(), Ok(mine)), ("me/gone".into(), Err("rustysalamander-plugin.toml: 404".into()))],
+            releases: [("ftp".to_owned(), Ok(Some(release("ftp")))), ("mine".to_owned(), Ok(Some(release("mine")))), ("lto".to_owned(), Ok(None))].into(),
+        });
+        ui.app.open_dialog(Dialog::Settings { tab: SettingsTab::Plugins, recording: None });
+        ui.frames(4);
+        let snap = |ui: &mut Ui, name: &str| {
+            if let Some(dir) = std::env::var_os("SNAPSHOT_DIR").map(PathBuf::from) {
+                let bg = ui.ctx.style().visuals.panel_fill;
+                let out = ui.last.take().unwrap();
+                ui.snap.render(&ui.ctx, out, bg, &dir.join(format!("plugins_{name}.png")));
+                ui.frames(1);
+            }
+        };
+        snap(&mut ui, "list");
+        for text in ["FTP / SFTP", "LTO Catalog", "Mine", "me/gone", "Official", "Custom"] {
+            assert!(text_pos(&ui, text).is_some(), "{text} in the list");
+        }
+        assert_eq!(ui.app.plugin_dlg.selected(), Some("ftp"), "the first selected");
+        assert!(text_pos(&ui, "Connects to servers.").is_some(), "the selected one on the right");
+        assert!(text_pos(&ui, "Tapes.").is_none(), "not the others");
+        // a custom one asks first; Cancel (the default) installs nothing
+        click_text(&mut ui, "Mine");
+        assert_eq!(ui.app.plugin_dlg.selected(), Some("mine"));
+        assert!(text_pos(&ui, "Not checked by RustySalamander, and not signed: install it only if you trust whoever publishes it.").is_some());
+        click_text(&mut ui, "Install");
+        snap(&mut ui, "custom");
+        let question = "Mine isn't an official plugin: RustySalamander hasn't checked it. A plugin runs inside RustySalamander with all its rights. Install it from me/mine?";
+        assert!(text_pos(&ui, question).is_some(), "it asks");
+        click_text(&mut ui, "Cancel");
+        assert!(text_pos(&ui, question).is_none(), "and nothing more");
+        assert!(text_pos(&ui, "Downloading… 0 B of 1.2 MB").is_none());
+        // no release for it yet
+        click_text(&mut ui, "LTO Catalog");
+        assert!(text_pos(&ui, "It has no release for this version of RustySalamander yet.").is_some());
+        // a repository that can't be read: why, and it can be removed
+        click_text(&mut ui, "me/gone");
+        assert!(text_pos(&ui, "Its plugin can't be listed: rustysalamander-plugin.toml: 404").is_some());
+        ui.app.cfg.plugin_repos = vec!["me/mine".into(), "me/gone".into()];
+        click_text(&mut ui, "Remove repository");
+        assert_eq!(ui.app.cfg.plugin_repos, ["me/mine"]);
+        assert!(text_pos(&ui, "me/gone").is_none(), "gone from the list");
+        // only a repository is added
+        click_text(&mut ui, "Add repository…");
+        click_text(&mut ui, "owner/name");
+        ui.run(vec![Event::Text("not a repository".into())], Modifiers::NONE);
+        ui.frames(1);
+        click_text(&mut ui, "Add");
+        snap(&mut ui, "add");
+        assert!(text_pos(&ui, "That isn't a GitHub repository: type owner/name, or its address.").is_some());
+        assert_eq!(ui.app.cfg.plugin_repos, ["me/mine"]);
+        click_text(&mut ui, "Cancel");
+        assert!(text_pos(&ui, "owner/name").is_none(), "closed");
+        ui.key(Key::Escape);
+        assert!(matches!(ui.app.dialog, Dialog::None));
+    }
+
     /// The update window in each state, with the program and a plugin; a
     /// changelog shown. Escape closes it except while a download runs.
     /// SNAPSHOT_DIR set: also saved as update_*.png.
@@ -11137,26 +11157,25 @@ mod tests {
             asset_url: String::new(),
             asset_size: 7_126_108,
             asset_sha256: String::new(),
+            signature_url: String::new(),
             program_min: String::new(),
             program_max: String::new(),
         };
         let program = Update {
             target: Target::Program,
             current: "0.4.1-alpha".into(),
-            new: false,
-            about: String::new(),
             release: release("0.5.0-alpha", "v0.5.0-alpha", "RustySalamander-0.5.0-alpha-win64.zip"),
             repo: crate::update::REPO.into(),
             changelog: "CHANGELOG.md".into(),
+            key: String::new(),
         };
         let plugin = Update {
             target: Target::Plugin { id: "viewer".into(), name: "Viewer".into(), dir: t.path().join("plugins").join("viewer") },
             current: "0.5.0-alpha".into(),
-            new: false,
-            about: String::new(),
             release: release("0.6.0-alpha", "viewer-v0.6.0-alpha", "viewer-0.6.0-alpha-api5.zip"),
             repo: crate::update::REPO.into(),
             changelog: "plugins/viewer/CHANGELOG.md".into(),
+            key: String::new(),
         };
         let log = "## 0.6.0-alpha (2026-11-02)\n\n### Viewer\n\n- **Find** in the text (`Ctrl+F`), with the next match on F3.\n- Opens big files at once.";
         let states = [
@@ -11200,22 +11219,12 @@ mod tests {
         let mut scp = plugin.clone();
         scp.target = Target::Plugin { id: "scp".into(), name: "SCP".into(), dir: t.path().join("plugins").join("scp") };
         assert!(newer.fits().unwrap_err().contains("99.0.0"));
-        // an official plugin not installed yet: offered, but only on its own Install
-        let ftp = Update {
-            target: Target::Plugin { id: "ftp".into(), name: "FTP / SFTP".into(), dir: t.path().join("plugins").join("ftp") },
-            current: String::new(),
-            new: true,
-            about: "Connects to FTP, FTPS and SFTP servers and works with their files.".into(),
-            release: release("0.1.0-alpha", "ftp-v0.1.0-alpha", "ftp-0.1.0-alpha-api8.zip"),
-            repo: crate::update::REPO.into(),
-            changelog: "plugins/ftp/CHANGELOG.md".into(),
-        };
-        let rows = vec![UpdateRow::new(program.clone()), UpdateRow::new(plugin.clone()), UpdateRow::new(newer), UpdateRow::new(scp), UpdateRow::new(ftp.clone())];
-        let states = [None, Some(Progress::Staged), None, Some(Progress::Failed("offline".into())), None];
-        assert_eq!(startable(&rows, &states), [0, 3], "not the staged one, not the one for a newer program, not a new plugin; a failed one again");
+        let rows = vec![UpdateRow::new(program.clone()), UpdateRow::new(plugin.clone()), UpdateRow::new(newer), UpdateRow::new(scp)];
+        let states = [None, Some(Progress::Staged), None, Some(Progress::Failed("offline".into()))];
+        assert_eq!(startable(&rows, &states), [0, 3], "not the staged one, not the one for a newer program; a failed one again");
         // with the program among them, Update all updates it alone
         assert_eq!(update_all_set(&rows, startable(&rows, &states)), [0], "the program first, the plugins after it");
-        let plugins_only = [Some(Progress::Staged), None, None, Some(Progress::Failed("offline".into())), None];
+        let plugins_only = [Some(Progress::Staged), None, None, Some(Progress::Failed("offline".into()))];
         assert_eq!(update_all_set(&rows, startable(&rows, &plugins_only)), [1, 3], "the program installed: the plugins");
         ui.app.dialog = Dialog::Update { rows };
         ui.frames(4);
@@ -11225,22 +11234,6 @@ mod tests {
             ui.snap.render(&ui.ctx, out, bg, &dir.join("update_all.png"));
         }
         ui.app.dialog = Dialog::None;
-        // a new plugin alone; Don't offer remembers it and closes the window
-        ui.app.dialog = Dialog::Update { rows: vec![UpdateRow::new(ftp)] };
-        ui.frames(4);
-        if let Some(dir) = std::env::var_os("SNAPSHOT_DIR").map(PathBuf::from) {
-            let bg = ui.ctx.style().visuals.panel_fill;
-            let out = ui.last.take().unwrap();
-            ui.snap.render(&ui.ctx, out, bg, &dir.join("update_new_plugin.png"));
-        }
-        ui.frames(2);
-        let button = text_pos(&ui, "Don't offer").expect("the Don't offer button");
-        click(&mut ui, button);
-        ui.frames(3);
-        assert!(matches!(ui.app.dialog, Dialog::None), "closed: nothing left to offer");
-        assert_eq!(ui.app.cfg.declined_plugins, ["ftp"]);
-        assert!(update_offer(&ui.app.cfg, false).is_none_or(|o| o.declined == ["ftp"]));
-        assert!(update_offer(&ui.app.cfg, true).is_none_or(|o| o.declined.is_empty()), "a check from the menu shows it");
         // the changelog goes to the viewer as a Markdown file named after the update
         let mut ftp = plugin.clone();
         ftp.target = Target::Plugin { id: "ftp".into(), name: "FTP / SFTP".into(), dir: t.path().join("plugins").join("ftp") };

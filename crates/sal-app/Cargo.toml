@@ -37,6 +37,8 @@ flate2 = "1"
 semver = "1"
 # the SHA-256 GitHub gives for each release zip, checked after download
 sha2 = "0.11"
+# the signatures of plugins from repositories that sign their releases
+minisign-verify = "0.2"
 log = "0.4"
 
 [dev-dependencies]

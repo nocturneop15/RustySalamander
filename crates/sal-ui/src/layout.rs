@@ -290,6 +290,7 @@ mod tests {
     fn windows_use_these_measures() {
         let sources = [
             ("sal-app/src/app.rs", include_str!("../../sal-app/src/app.rs")),
+            ("sal-app/src/plugindlg.rs", include_str!("../../sal-app/src/plugindlg.rs")),
             ("sal-app/src/results.rs", include_str!("../../sal-app/src/results.rs")),
             ("sal-app/src/ctxmenu.rs", include_str!("../../sal-app/src/ctxmenu.rs")),
             ("sal-app/src/dialogwin.rs", include_str!("../../sal-app/src/dialogwin.rs")),
@@ -323,6 +324,7 @@ mod tests {
     fn button_rows_have_a_default_or_say_why() {
         let sources = [
             ("sal-app/src/app.rs", include_str!("../../sal-app/src/app.rs")),
+            ("sal-app/src/plugindlg.rs", include_str!("../../sal-app/src/plugindlg.rs")),
             ("sal-app/src/results.rs", include_str!("../../sal-app/src/results.rs")),
             ("sal-window/src/lib.rs", include_str!("../../sal-window/src/lib.rs")),
             ("plugins/viewer/src/window.rs", include_str!("../../../plugins/viewer/src/window.rs")),

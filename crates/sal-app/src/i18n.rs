@@ -462,7 +462,8 @@ mod tests {
                     dirs.push(p);
                     continue;
                 }
-                let src = std::fs::read_to_string(&p).unwrap();
+                // a checkout with Windows line ends reads as one without
+                let src = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
                 let code = match src.find("#[cfg(test)]\nmod tests") {
                     Some(i) => &src[..i],
                     None => &src[..],

@@ -453,11 +453,13 @@ Entering a folder or going up in one panel takes the other along. F5 from one si
 
 Archives, servers, search, the viewer and comparison are plugins. They are files in the `plugins` folder next to the program, each in its own folder.
 
-- **Settings → Plugins** lists them, with what each does, its version and its state. Untick one to turn it off; it applies at once.
+- **Settings → Plugins** lists every plugin: those installed, the official ones you don't have yet, and those of repositories you added. Each row says whether it is **Official** or **Custom**, whether it is installed, and whether it is on. Click one to see it on the right: what it does, its version, where it comes from, and its settings (the files it views or edits, its shortcuts, its state). **Turned on** switches it on or off at once.
 - **Right-click in a plugin's panel** on items that aren't files on disk (tapes, a server's files) shows that plugin's commands, the same as in the Plugins menu, for the clicked or selected items.
 - **The Plugins menu** has the commands of the plugins that are on, the open connections and searches (to disconnect or close them), and *Plugin settings…*.
 - **Plugin commands run in the background,** several plugins at once (a plugin runs one command at a time; its other commands are greyed until it is done). Each running command has a line in the status bar saying what it does, with **Cancel**: the command stops at the next point it can, and what it finished stays.
-- **Installing a plugin:** copy its folder into `plugins` and restart. **Removing:** delete its folder.
+- **Installing a plugin:** select it in Settings → Plugins and press **Install**: it is downloaded and turned on at once, no restart needed. A plugin copied into `plugins` by hand works too (after a restart).
+- **Uninstalling:** **Uninstall…** turns the plugin off at once and removes it when the program starts again (**Keep it** changes your mind until then). What it saved (known servers, its shortcuts) is kept aside and comes back if you install it again, unless you tick **Also delete what it saved**.
+- **Plugins from other people:** **Add repository…** takes a GitHub repository (`owner/name` or its address) that publishes a RustySalamander plugin; its plugin is then listed as **Custom**. RustySalamander hasn't checked such plugins, and a plugin can do anything the program can: install only those of people you trust. If the repository signs its releases, the program remembers its key at the first install and refuses any later download not signed with it. **Remove repository** stops listing it.
 - Plugins get updates of their own (see [Updates](#15-updates)).
 
 ---
@@ -472,7 +474,7 @@ When the program starts, it checks GitHub for newer versions of itself and of it
 - **Update now** for a plugin downloads it; it is installed at the next start (**Restart now** does it at once).
 - **Update all** installs every available update.
 - An update made for a different program version is shown greyed, with the reason.
-- **New plugins:** official plugins you don't have yet are offered in the same window, with what they do. **Install** downloads one; it is added at the next start (**Restart now** does it at once). **Don't offer** stops offering it when the program starts; Help → Check for updates still shows it. **Update all** doesn't install new plugins: only **Install** does.
+- **New plugins** aren't offered here: Settings → Plugins lists the official plugins you don't have yet, to install from there.
 
 **Help → Check for updates…** checks at any time. Settings → General → Updates turns the check at start-up off.
 
@@ -577,7 +579,7 @@ In a command line, `{file}` is replaced by the file's path; without it, the path
 
 ### Plugins
 
-Each plugin, with a tick box to turn it on or off, what it does, its version, what it views or edits, and its state (or why it can't start, in orange). Files in the plugins folder that can't be used are listed at the bottom with the reason. Changes apply at once.
+On the left, every plugin: installed, official or from a repository you added, with columns **Source** (Official / Custom), **Installed** and **Active**; files in the plugins folder that can't be used are listed too. Below: **Add repository…** and **Refresh** (looks on GitHub again). On the right, the plugin selected: what it does, its version and where it comes from; **Install**, **Update to …**, **Uninstall…** and **Turned on**; and, while it runs, what it views or edits, its shortcuts and its state (or why it can't start, in orange). Changes apply at once; an update or an uninstall at the next start.
 
 ---
 

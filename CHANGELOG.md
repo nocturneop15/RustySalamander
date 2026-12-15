@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.23-beta (unreleased)
+
+- **Settings → Plugins, new:** one list of every plugin, installed or not: the official ones, those of repositories you added, and those copied in by hand, each with where it comes from (**Official** or **Custom**), whether it is installed and whether it is on. The plugin selected is shown on the right, alone: what it is, where it comes from, **Install**, **Update to …**, **Uninstall…**, on or off, and its settings (the files it opens, its shortcuts, its state). The list of official plugins is kept for when GitHub can't be reached.
+- **Plugins install without a restart:** **Install** downloads a plugin you don't have and turns it on at once. Official plugins not installed are no longer offered in the update window; they are in Settings → Plugins.
+- **Plugins can be uninstalled:** **Uninstall…** turns the plugin off at once and removes it at the next start (**Keep it** until then undoes it). What it saved is kept aside and comes back when it is installed again, unless you tick **Also delete what it saved**.
+- **Plugins from other repositories:** **Add repository…** lists the plugin of a GitHub repository that describes it in `rustysalamander-plugin.toml`, marked **Custom** and not checked by RustySalamander; installing one asks first. A repository that signs its releases (minisign) has its key remembered at the first install, and a later download not signed with it is refused, as is a key that changed. How to publish a plugin this way is in docs/PLUGINS.md.
+
 ## 0.9.22-beta (2026-12-15)
 
 - **Fixed:** an operation that failed because of an error in the program (a crash of its thread) stayed in the operations window forever, and every operation queued behind it waited for it, until the program was closed. It now ends as failed, saying so, and the queue goes on.

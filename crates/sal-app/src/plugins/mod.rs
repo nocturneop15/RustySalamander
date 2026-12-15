@@ -14,6 +14,7 @@
 //!   plugin each belongs to.
 
 pub mod keys;
+pub mod list;
 pub mod mount;
 pub mod ops;
 
@@ -164,6 +165,7 @@ pub fn plugins_dir() -> Option<PathBuf> {
 }
 
 /// A plugin found in a DLL; started only when it is on.
+#[derive(Clone)]
 pub struct Found {
     pub info: Info,
     pub file: PathBuf,
@@ -221,15 +223,60 @@ pub struct Plugins {
     pub update_failed: Vec<String>,
     /// The shortcuts of the running plugins' commands, in `active`'s order.
     pub keys: Vec<keys::PluginKeys>,
+    /// The folders of plugins uninstalled last time and taken away at this
+    /// start.
+    pub uninstalled: Vec<String>,
 }
 
 impl Plugins {
     /// Find the plugins in [`plugins_dir`] and start all but the disabled
-    /// ones; plugin updates downloaded last time are put in place first.
-    pub fn load(disabled: &[String]) -> Plugins {
+    /// ones; plugin updates downloaded last time are put in place first, and
+    /// the plugins uninstalled last time taken away.
+    pub fn load(disabled: &[String], uninstall: &[sal_core::config::Uninstall]) -> Plugins {
         let dir = plugins_dir();
         let app = sal_core::config::app_dir();
-        Plugins::load_with(disabled, || crate::update::at_start(app.as_deref(), dir.as_deref()), |skip| Plugins::scan_skipping(dir.as_deref(), skip))
+        let mut uninstalled = Vec::new();
+        let mut p = Plugins::load_with(
+            disabled,
+            || {
+                let started = crate::update::at_start(app.as_deref(), dir.as_deref());
+                // under the update lock, before the plugins are looked for
+                if let (Some(dir), false) = (&dir, started.0.defer_plugins || uninstall.is_empty()) {
+                    uninstalled = crate::update::uninstall_at_start(dir, uninstall);
+                }
+                started
+            },
+            |skip| Plugins::scan_skipping(dir.as_deref(), skip),
+        );
+        p.uninstalled = uninstalled;
+        p
+    }
+
+    /// Add the plugin installed into the folder `dir` while the program
+    /// runs (it can't have been loaded: the folder is new), and start it
+    /// unless it is in `disabled`. Its name, or why it can't be used.
+    pub fn add(&mut self, dir: &Path, disabled: &[String]) -> Result<String, String> {
+        let file = fs::read_dir(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case(abi::EXTENSION)))
+            .ok_or_else(|| trf("There is no plugin (*.{ext}) in {dir}.", &[("ext", &abi::EXTENSION), ("dir", &dir.display())]))?;
+        let desc = load_library(&file)?;
+        let info = unsafe { host::info(desc) }?;
+        if self.found.iter().any(|f| f.info.id == info.id) {
+            return Err(trf("Another plugin has the id \"{id}\".", &[("id", &info.id)]));
+        }
+        program_fits(&info.program_min, &info.program_max)?;
+        let found = Found::new(info, file, desc);
+        let name = found.tr(&found.info.name);
+        let mut all: Vec<Found> = self.found.iter().cloned().collect();
+        all.push(found);
+        all.sort_by_key(|a| a.info.name.to_lowercase());
+        self.found = Arc::new(all);
+        self.broken.retain(|(f, _)| !f.starts_with(dir));
+        self.start(disabled);
+        Ok(name)
     }
 
     /// [`Plugins::load`]: `at_start` puts the updates in place (and returns
@@ -301,7 +348,7 @@ impl Plugins {
             }
         }
         found.sort_by_key(|a| a.info.name.to_lowercase());
-        Plugins { found: Arc::new(found), broken, active: Vec::new(), errors: Vec::new(), updated: Vec::new(), update_failed: Vec::new(), keys: Vec::new() }
+        Plugins { found: Arc::new(found), broken, active: Vec::new(), errors: Vec::new(), updated: Vec::new(), update_failed: Vec::new(), keys: Vec::new(), uninstalled: Vec::new() }
     }
 
     /// Start the plugins that are on and stop the others; running ones keep

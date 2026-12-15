@@ -256,13 +256,31 @@ pub struct Config {
     pub hot_paths: Vec<String>,
     /// Look for a new release on GitHub when the program starts.
     pub check_updates: bool,
-    /// Official plugins the user doesn't want offered when the program
-    /// starts (by id); Help → Check for updates still shows them.
-    pub declined_plugins: Vec<String>,
+    /// Repositories added in Settings → Plugins (`owner/name` on GitHub):
+    /// their plugins are listed there as custom ones.
+    pub plugin_repos: Vec<String>,
+    /// The signing key of a repository (`owner/name` → minisign public key),
+    /// kept at the first install from it: every later install or update from
+    /// that repository must be signed with it.
+    pub plugin_keys: BTreeMap<String, String>,
+    /// Plugins uninstalled in Settings → Plugins: their folders are taken
+    /// away when the program starts next (a running plugin's DLL can't be).
+    pub uninstall_plugins: Vec<Uninstall>,
     /// How Copy (F5) starts: what its dialog offers each time.
     pub copy_defaults: TransferDefaults,
     /// How Move (F6) starts: what its dialog offers each time.
     pub move_defaults: TransferDefaults,
+}
+
+/// A plugin to take away at the next start: its folder in `plugins`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Uninstall {
+    /// The plugin's folder name in `plugins` ("ftp").
+    pub folder: String,
+    /// Delete what it saved too; otherwise the folder is kept in
+    /// `plugins\.uninstalled`, and installing it again can bring that back.
+    pub delete: bool,
 }
 
 /// What the Copy or the Move dialog offers when it opens (Settings → Files);
@@ -335,7 +353,9 @@ impl Default for Config {
             root_shortcut: None,
             hot_paths: vec![String::new(); 10],
             check_updates: true,
-            declined_plugins: Vec::new(),
+            plugin_repos: Vec::new(),
+            plugin_keys: BTreeMap::new(),
+            uninstall_plugins: Vec::new(),
             copy_defaults: TransferDefaults::default(),
             move_defaults: TransferDefaults::default(),
         }
