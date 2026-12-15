@@ -14,6 +14,8 @@
 
 - **Fixed:** a damaged settings file (`config.toml` with a value of the wrong kind, or cut short) was read as all settings at their defaults, without a word: folders, hot paths, shortcuts and the rest seemed lost, and the file was overwritten at the next change. What can be read of it is now kept, only what can't is back at its default, the program says so when it starts, and the damaged file is kept beside as `config.toml.damaged`.
 
+- **Fixed:** a plugin turned off in Settings kept running when files had been dragged out of it (the folder Windows reads them from held it), and other programs could still read through it; each time it was turned on again, another copy of it started, the old one never ending. Its dragged-out files now go when it is turned off, and a plugin turned on again never uses those of the old copy.
+
 ## 0.9.21-beta (2026-12-10)
 
 - **Fixed:** the main window no longer stays a sliver after a Remote Desktop reconnect (or anything else that shrinks it past what a drag could): smaller than 640×400 and not minimized, it grows back to that size, only on the side that is too small.

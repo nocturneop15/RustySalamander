@@ -305,9 +305,13 @@ impl Plugins {
     }
 
     /// Start the plugins that are on and stop the others; running ones keep
-    /// running.
+    /// running. A plugin ends when nothing holds it any more: its mounts
+    /// (files dragged out of it) are taken down here, as they would keep it.
     pub fn start(&mut self, disabled: &[String]) {
         let running = std::mem::take(&mut self.active);
+        for p in running.iter().filter(|p| disabled.iter().any(|d| d == p.id())) {
+            mount::unmount_plugin(p.id());
+        }
         self.errors.clear();
         for f in self.found.iter().filter(|f| !disabled.contains(&f.info.id)) {
             if let Some(p) = running.iter().find(|p| p.id() == f.info.id) {

@@ -648,7 +648,7 @@ pub enum MountError {
 }
 
 #[cfg(windows)]
-pub use win::{available, mount, unmount_all};
+pub use win::{available, mount, unmount_all, unmount_plugin};
 
 /// Elsewhere there is no Projected File System.
 #[cfg(not(windows))]
@@ -658,6 +658,9 @@ pub fn available() -> bool {
 
 #[cfg(not(windows))]
 pub fn unmount_all() {}
+
+#[cfg(not(windows))]
+pub fn unmount_plugin(_id: &str) {}
 
 #[cfg(not(windows))]
 pub struct Mount;
@@ -823,7 +826,9 @@ mod win {
         let lib = lib().ok_or(MountError::NotEnabled)?;
         let stamp = stamp_of(file);
         let mut mounts = MOUNTS.lock().unwrap();
-        if let Some(m) = mounts.iter().find(|m| m.file == file && m.stamp == stamp && m.plugin.id() == plugin.id()) {
+        // this very plugin: one turned off and on again is a new one, and the
+        // old one's mount is not used for it
+        if let Some(m) = mounts.iter().find(|m| m.file == file && m.stamp == stamp && Arc::ptr_eq(&m.plugin, &plugin)) {
             return Ok(m.clone());
         }
         let failed = |e: io::Error| MountError::Failed(format!("{}: {e}", sal_core::encoding::display_path(file)));
@@ -885,6 +890,20 @@ mod win {
         } else {
             MountError::Failed(hr.message())
         }
+    }
+
+    /// Stop the mounts of the plugin `id` (turned off): they hold it, so it
+    /// would stay running, and other programs looking into them would
+    /// still call it. Their folders go with the session's temporary files.
+    pub fn unmount_plugin(id: &str) {
+        let gone: Vec<Arc<Mount>> = {
+            let mut mounts = MOUNTS.lock().unwrap();
+            let (gone, kept) = std::mem::take(&mut *mounts).into_iter().partition(|m| m.plugin.id() == id);
+            *mounts = kept;
+            gone
+        };
+        // stopped outside the lock: stopping waits for callbacks running now
+        drop(gone);
     }
 
     /// Stop every mount (the program ends); their folders go with the
@@ -1106,6 +1125,17 @@ mod win {
                 assert_eq!(fs::read(m.path_of("DATA\\B.TXT")).unwrap(), expected(&p, "data\\b.txt"));
                 assert!(!m.path_of("nothing.txt").exists());
             }
+            // the plugin turned off and on: a new instance gets a mount of
+            // its own, and taking the old one's down lets the old one end
+            let (old, new) = (fake(true, true), fake(true, true));
+            let file = Path::new("again.fake");
+            let a = mount(old.clone(), file).unwrap();
+            assert!(Arc::ptr_eq(&a, &mount(old.clone(), file).unwrap()), "the same plugin: the same mount");
+            let b = mount(new.clone(), file).unwrap();
+            assert!(!Arc::ptr_eq(&a, &b), "another instance of it: not the old one's mount");
+            drop((a, b));
+            unmount_plugin(old.id());
+            assert_eq!(Arc::strong_count(&old), 1, "nothing holds the plugin turned off");
             unmount_all();
         }
     }
