@@ -3432,7 +3432,7 @@ version = "0.9.22-beta"
 
 [[package]]
 name = "sal-plugin-compare"
-version = "0.1.10-alpha"
+version = "0.1.11-alpha"
 dependencies = [
  "regex",
  "sal-core",

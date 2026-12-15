@@ -26,6 +26,10 @@ pub struct Side {
     pub size: u64,
     pub modified: Option<SystemTime>,
     pub attrs: u32,
+    /// A link or junction: where it points. It is compared by that, never
+    /// followed (a comparison can't loop), and shown as an item, not a
+    /// folder.
+    pub link: Option<PathBuf>,
 }
 
 /// How the two sides of an item compare.
@@ -155,8 +159,14 @@ impl Comparison {
         }
         // names on Windows match in any case; the left side's spelling wins
         let mut names: BTreeMap<String, (String, Option<Side>, Option<Side>)> = BTreeMap::new();
+        // a side that can't be read (no rights to list it) hides what it
+        // has: the folder can't be called the same
+        let mut unreadable = false;
         for (left, dir) in [(true, self.path(true, inner)), (false, self.path(false, inner))] {
-            let Ok(rd) = fs::read_dir(&dir) else { continue };
+            let Ok(rd) = fs::read_dir(&dir) else {
+                unreadable = true;
+                continue;
+            };
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let Some(side) = side_of(&e.path()) else { continue };
@@ -168,7 +178,7 @@ impl Comparison {
                 }
             }
         }
-        let mut all_same = true;
+        let mut all_same = !unreadable;
         for (_, (name, l, r)) in names {
             let path = join_inner(inner, &name);
             let node = self.compare_item(&path, name, l, r, stop)?;
@@ -181,6 +191,14 @@ impl Comparison {
     /// Compare the item `inner`, whose sides are `l` and `r`.
     fn compare_item(&mut self, inner: &str, name: String, l: Option<Side>, r: Option<Side>, stop: &AtomicBool) -> io::Result<Node> {
         let state = match (&l, &r) {
+            // links: the same when they point to the same place
+            (Some(a), Some(b)) if a.link.is_some() || b.link.is_some() => {
+                if a.link == b.link {
+                    State::Same
+                } else {
+                    State::Different
+                }
+            }
             (Some(a), Some(b)) if a.dir && b.dir => {
                 if self.compare_folder(inner, stop)? {
                     State::Same
@@ -257,14 +275,15 @@ impl Comparison {
     }
 }
 
-/// An item on disk, as a side; `None` for what can't be read and for links
-/// and junctions (never followed, so a comparison can't loop).
+/// An item on disk, as a side; `None` for what can't be read. A link or
+/// junction is a side of its own, with where it points ([`Side::link`]).
 fn side_of(p: &Path) -> Option<Side> {
     let md = fs::symlink_metadata(p).ok()?;
     if md.file_type().is_symlink() {
-        return None;
+        let to = fs::read_link(p).unwrap_or_default();
+        return Some(Side { dir: false, size: 0, modified: md.modified().ok(), attrs: attributes(&md) & !sal_plugin_api::ATTR_DIRECTORY, link: Some(to) });
     }
-    Some(Side { dir: md.is_dir(), size: if md.is_dir() { 0 } else { md.len() }, modified: md.modified().ok(), attrs: attributes(&md) })
+    Some(Side { dir: md.is_dir(), size: if md.is_dir() { 0 } else { md.len() }, modified: md.modified().ok(), attrs: attributes(&md), link: None })
 }
 
 /// Whether two files hold the same bytes (read side by side, 1 MiB at a time).
@@ -403,5 +422,44 @@ mod tests {
         fs::write(&c, &other).unwrap();
         assert!(same_bytes(&a, &b).unwrap());
         assert!(!same_bytes(&a, &c).unwrap(), "a byte past the first megabyte");
+    }
+
+    /// A folder one side can't list isn't the same; links are compared by
+    /// where they point, never followed.
+    #[test]
+    fn unreadable_folders_and_links() {
+        let t = tempfile::tempdir().unwrap();
+        let (l, r) = (t.path().join("l"), t.path().join("r"));
+        for d in [&l, &r] {
+            fs::create_dir_all(d.join("zavřená")).unwrap();
+            fs::create_dir_all(d.join("cíl a")).unwrap();
+            fs::create_dir_all(d.join("cíl b")).unwrap();
+        }
+        // a difference hidden on the side that can't be listed
+        fs::write(r.join("zavřená").join("tajné.txt"), "x").unwrap();
+        let junction = |link: &Path, to: &Path| {
+            let ok = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(to).stdout(std::process::Stdio::null()).status().unwrap().success();
+            assert!(ok);
+        };
+        // the same name, pointing elsewhere; and one into its own tree
+        junction(&l.join("odkaz"), &l.join("cíl a"));
+        junction(&r.join("odkaz"), &r.join("cíl b"));
+        junction(&l.join("smyčka"), &l);
+        junction(&r.join("smyčka"), &l);
+        // no rights to list the right one
+        let deny = |p: &Path, on: bool| {
+            let user = std::env::var("USERNAME").unwrap();
+            let args: Vec<String> = if on { vec!["/deny".into(), format!("{user}:(RD)")] } else { vec!["/remove:d".into(), user] };
+            let ok = std::process::Command::new("icacls").arg(p).args(&args).stdout(std::process::Stdio::null()).status().unwrap().success();
+            assert!(ok, "icacls {args:?}");
+        };
+        deny(&r.join("zavřená"), true);
+        let c = Comparison::new(&l, &r, By::SizeDate, &AtomicBool::new(false));
+        deny(&r.join("zavřená"), false);
+        let c = c.unwrap();
+        assert_eq!(c.nodes["zavřená"].state, State::Different, "can't be called the same");
+        assert_eq!(c.nodes["odkaz"].state, State::Different, "different targets");
+        assert_eq!(c.nodes["smyčka"].state, State::Same, "the same target, not followed");
+        assert!(!c.nodes["odkaz"].dir() && !c.nodes.keys().any(|k| k.starts_with("smyčka\\")));
     }
 }
