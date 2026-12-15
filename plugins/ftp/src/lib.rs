@@ -152,6 +152,17 @@ struct Found {
     entry: Entry,
 }
 
+/// Whether a download of `size` bytes (as the server listed it just before)
+/// that brought `got` is whole. Fewer is an error: the end of the data was
+/// lost on the way. More is taken: a link's listed size is that of the
+/// link, not of the file it points to.
+fn whole(name: &str, got: u64, size: u64) -> io::Result<()> {
+    if got < size {
+        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, trf("\"{name}\" arrived incomplete ({got} of {size} bytes): the connection was cut. Copy it again.", &[("name", &name), ("got", &got), ("size", &size)])));
+    }
+    Ok(())
+}
+
 /// Bytes in a file or folder tree on disk.
 fn disk_size(p: &Path) -> u64 {
     match std::fs::metadata(p) {
@@ -552,15 +563,20 @@ impl FolderPlugin for FtpPlugin {
             }
             let mut disk = File::create(&local)?;
             let mut failed = None;
+            let mut got = 0u64;
             let r = c.read(&f.remote, &mut |bytes| {
                 if let Err(e) = std::io::Write::write_all(&mut disk, bytes) {
                     failed = Some(e);
                     return false;
                 }
+                got += bytes.len() as u64;
                 done += bytes.len() as u64;
                 progress(done, total.max(done))
             });
             drop(disk);
+            // the server may say the transfer went well when the data
+            // connection was cut (a proxy, a full disk on the server)
+            let r = r.and_then(|()| whole(&f.inner, got, f.entry.size));
             if let Err(e) = r {
                 // a file cut short isn't left behind
                 let _ = std::fs::remove_file(&local);

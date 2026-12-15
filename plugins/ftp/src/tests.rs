@@ -823,6 +823,17 @@ fn data_connections_found_automatically() {
     p.close(&root);
 }
 
+/// A download that brought fewer bytes than the server listed is an error,
+/// even when the server said the transfer went well; more (a link) is not.
+#[test]
+fn a_cut_download_is_an_error() {
+    assert!(whole("a.bin", 100, 100).is_ok());
+    assert!(whole("link", 5000, 12).is_ok());
+    let e = whole("a.bin", 40, 100).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof);
+    assert!(e.to_string().contains("40 of 100"), "{e}");
+}
+
 /// Hostile text in the connect form: refused before anything is sent, with
 /// a message; a line break never reaches a command to the server.
 #[test]

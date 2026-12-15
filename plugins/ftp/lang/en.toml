@@ -9,6 +9,7 @@ plural = "en"
 
 [strings]
 "\"{name}\" already exists." = "\"{name}\" already exists."
+"\"{name}\" arrived incomplete ({got} of {size} bytes): the connection was cut. Copy it again." = "\"{name}\" arrived incomplete ({got} of {size} bytes): the connection was cut. Copy it again."
 "\"{name}\" is no longer on the server." = "\"{name}\" is no longer on the server."
 "Active" = "Active"
 "An empty port is the protocol's usual one: 22 for SFTP, 21 for FTP and FTPS. With FTP, an empty user name signs in as anonymous. Plain FTP sends the password unencrypted. Automatic data connections try passive mode first and active mode when passive doesn't get through." = "An empty port is the protocol's usual one: 22 for SFTP, 21 for FTP and FTPS. With FTP, an empty user name signs in as anonymous. Plain FTP sends the password unencrypted. Automatic data connections try passive mode first and active mode when passive doesn't get through."

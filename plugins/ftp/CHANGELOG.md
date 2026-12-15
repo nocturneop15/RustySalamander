@@ -2,6 +2,10 @@
 
 The plugin's own versions, apart from the program's. Releases are tagged `ftp-v<version>` in the RustySalamander repository.
 
+## 0.1.3-alpha (unreleased)
+
+- **Fixed:** a download cut short on the way (a proxy or firewall closing the data connection, a server whose disk filled up) while the server still reported success was taken as complete: the copy had only the first part of the file. A file that arrives with fewer bytes than the server listed is now an error, and the incomplete copy is removed.
+
 ## 0.1.2-alpha (2026-11-11)
 
 - **No command smuggled to the server:** a line break in a path or in the password is refused (it would have ended the FTP command and started another one); the server and user names may not contain control characters, and a server name is at most 253 characters.
