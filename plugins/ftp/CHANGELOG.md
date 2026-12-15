@@ -10,6 +10,7 @@ The plugin's own versions, apart from the program's. Releases are tagged `ftp-v<
 - **Fixed:** the list of accepted certificates (`known_certificates`) was rewritten in place, so a crash while saving could lose every certificate accepted before; it is now written whole beside it and put in its place, one connection at a time.
 
 - **Fixed:** an IPv6 server typed with a port in brackets, `[::1]:2121`, was taken as the server `::1]:2121` on port 21. The bracketed form is read as it should be; a bare `::1` is still taken whole, its colons no port.
+- **Fixed:** a server without MLSD whose folder listing the plugin couldn't read (dates in the ISO form, `2024-05-01 13:45`, as some servers are set up to give them) showed every folder as **empty**, as if the files were gone. ISO dates are read now, and a listing the plugin can't read at all is an error saying so. Pipes and sockets on the server show as files instead of being left out.
 ## 0.1.2-alpha (2026-11-11)
 
 - **No command smuggled to the server:** a line break in a path or in the password is refused (it would have ended the FTP command and started another one); the server and user names may not contain control characters, and a server name is at most 253 characters.

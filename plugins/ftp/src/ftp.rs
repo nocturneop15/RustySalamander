@@ -299,7 +299,7 @@ impl Conn {
         }
         let found = match found {
             Some(f) => f,
-            None => parse_list(&self.data(|s| s.list(None))?),
+            None => parse_list(&self.data(|s| s.list(None))?)?,
         };
         let mut out = Vec::with_capacity(found.len());
         for (mut e, link) in found {

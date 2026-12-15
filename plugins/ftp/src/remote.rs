@@ -124,23 +124,69 @@ pub fn ftp_time(t: SystemTime) -> Option<String> {
     Some(format!("{y:04}{m:02}{d:02}{:02}{:02}{:02}", rest / 3600, rest / 60 % 60, rest % 60))
 }
 
-/// The items of a LIST listing, Unix (`ls -l`) or DOS/IIS form; lines
-/// neither can read ("total 12") are left out.
-pub fn parse_list(lines: &[String]) -> Vec<(Entry, bool)> {
-    lines
-        .iter()
-        .filter_map(|l| {
-            let l = l.trim_end_matches(['\r', '\n']);
-            if l.starts_with("total ") {
-                return None;
-            }
-            let f = ListParser::parse_posix(l).or_else(|_| ListParser::parse_dos(l)).ok()?;
-            let link = f.is_symlink();
-            let dir = f.is_directory();
-            let name = f.name().to_owned();
-            usable_name(&name).then(|| (Entry { name, dir, size: if dir { 0 } else { f.size() as u64 }, modified: Some(f.modified()) }, link))
-        })
-        .collect()
+/// The items of a LIST listing: Unix (`ls -l`, also with ISO dates as
+/// `--time-style=long-iso` gives them, and pipes and sockets as files) or
+/// DOS/IIS form. Lines that aren't items ("total 12") are left out; a
+/// listing of which no line can be read is an error, not an empty folder.
+pub fn parse_list(lines: &[String]) -> io::Result<Vec<(Entry, bool)>> {
+    let mut out = Vec::new();
+    let mut unread = 0;
+    for l in lines {
+        let l = l.trim_end_matches(['\r', '\n']);
+        if l.trim().is_empty() || l.starts_with("total ") {
+            continue;
+        }
+        let parsed = ListParser::parse_posix(l)
+            .or_else(|_| ListParser::parse_dos(l))
+            .ok()
+            .map(|f| {
+                let dir = f.is_directory();
+                (Entry { name: f.name().to_owned(), dir, size: if dir { 0 } else { f.size() as u64 }, modified: Some(f.modified()) }, f.is_symlink())
+            })
+            .or_else(|| parse_iso(l))
+            // a pipe or a socket: as a file
+            .or_else(|| l.starts_with(['p', 's']).then(|| format!("-{}", &l[1..])).and_then(|l| ListParser::parse_posix(&l).ok()).map(|f| (Entry { name: f.name().to_owned(), dir: false, size: 0, modified: Some(f.modified()) }, false)));
+        match parsed {
+            Some((e, link)) if usable_name(&e.name) => out.push((e, link)),
+            Some(_) => {}
+            None => unread += 1,
+        }
+    }
+    if out.is_empty() && unread > 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, sal_plugin_api::tr("The server lists the folder in a form the plugin doesn't understand.")));
+    }
+    Ok(out)
+}
+
+/// A Unix listing line with an ISO date (`ls -l --time-style=long-iso`):
+/// `-rw-r--r-- 1 user group 1234 2024-05-01 13:45 name`; (item, is a link).
+fn parse_iso(l: &str) -> Option<(Entry, bool)> {
+    let mut rest = l;
+    let mut fields = Vec::with_capacity(7);
+    for _ in 0..7 {
+        rest = rest.trim_start();
+        let end = rest.find(char::is_whitespace)?;
+        fields.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    let kind = fields[0].chars().next()?;
+    if !matches!(kind, '-' | 'd' | 'l') || fields[0].len() < 10 {
+        return None;
+    }
+    let size: u64 = fields[4].parse().ok()?;
+    let (date, time) = (fields[5], fields[6]);
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let (y, mo, d) = (date.get(0..4)?, date.get(5..7)?, date.get(8..10)?);
+    let (h, mi) = (time.get(0..2)?, time.get(3..5)?);
+    if date.len() != 10 || time.len() != 5 || ![y, mo, d, h, mi].iter().all(|p| digits(p)) {
+        return None;
+    }
+    let modified = mlsd_time(&format!("{y}{mo}{d}{h}{mi}00"));
+    let name = rest.strip_prefix(' ').unwrap_or(rest);
+    let link = kind == 'l';
+    let name = if link { name.split(" -> ").next()? } else { name };
+    let dir = kind == 'd';
+    Some((Entry { name: name.to_owned(), dir, size: if dir { 0 } else { size }, modified }, link))
 }
 
 /// Days since 1970-01-01 of a date in the proleptic Gregorian calendar.
@@ -225,11 +271,31 @@ mod tests {
         ]
         .map(String::from)
         .to_vec();
-        let got = parse_list(&lines);
+        let got = parse_list(&lines).unwrap();
         let names: Vec<(&str, bool, u64, bool)> = got.iter().map(|(e, l)| (e.name.as_str(), e.dir, e.size, *l)).collect();
         assert_eq!(
             names,
             [("složka", true, 0, false), ("soubor s mezerou.txt", false, 12, false), ("www", false, 11, true), ("Dokumenty", true, 0, false), ("zpráva.txt", false, 345, false)]
         );
+    }
+
+    /// ISO dates, pipes; a listing that can't be read at all is an error.
+    #[test]
+    fn list_iso_and_unknown() {
+        let lines: Vec<String> = [
+            "drwxr-xr-x 2 ftp ftp 4096 2024-05-01 13:45 složka",
+            "-rw-r--r-- 1 ftp ftp 1234 2024-05-01 09:05  dvě mezery.txt",
+            "lrwxrwxrwx 1 ftp ftp 8 2023-12-31 23:59 www -> /var/www",
+            "prw-r--r-- 1 ftp ftp 0 Nov 05 10:00 roura",
+        ]
+        .map(String::from)
+        .to_vec();
+        let got = parse_list(&lines).unwrap();
+        let names: Vec<(&str, bool, u64, bool)> = got.iter().map(|(e, l)| (e.name.as_str(), e.dir, e.size, *l)).collect();
+        assert_eq!(names, [("složka", true, 0, false), (" dvě mezery.txt", false, 1234, false), ("www", false, 8, true), ("roura", false, 0, false)]);
+        assert_eq!(got[0].0.modified, mlsd_time("20240501134500"));
+        let e = parse_list(&["total 0".into(), "?? something else entirely".into()]).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        assert!(parse_list(&["total 0".into()]).unwrap().is_empty(), "an empty folder");
     }
 }
