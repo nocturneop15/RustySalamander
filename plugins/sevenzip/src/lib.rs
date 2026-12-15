@@ -8,10 +8,12 @@
 
 mod library;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use sal_plugin_api::{export_plugin, join_inner, n_, trf, under, FolderPlugin, Index, Item, Plugin, Progress, Sink, Updates, ATTR_DIRECTORY};
@@ -47,6 +49,10 @@ fn attributes(md: &fs::Metadata) -> u32 {
 /// 7-Zip's library, loaded into the program.
 pub struct SevenZip {
     lib: Library,
+    /// One change at a time per archive (by its path, any case): two at
+    /// once would each write a new archive from the same old one, and the
+    /// one put in place last would undo the other.
+    changing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 /// A path from inside an archive, made safe to use under a folder on disk:
@@ -87,8 +93,14 @@ impl SevenZip {
         if !self.can_write(archive) {
             return Err(io::Error::other(format!("{}: 7-Zip can change only 7z, zip, tar and wim archives", archive.display())));
         }
+        // the archive's turn: held until the new one is in its place
+        let turn = self.changing.lock().unwrap_or_else(|e| e.into_inner()).entry(archive.to_string_lossy().to_lowercase()).or_default().clone();
+        let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+        // a name no other change writes (another copy of the program, a
+        // change of this one before that failed to clean up)
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let temp = archive.with_file_name(format!(".{name}.{}.new", std::process::id()));
+        let temp = archive.with_file_name(format!(".{name}.{}-{}.new", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let result = if archive.exists() {
             let open = self.lib.open(archive)?;
             let items = plan(&Self::index_of(&open))?;
@@ -102,13 +114,11 @@ impl SevenZip {
             let items = plan(&Index::default())?;
             self.lib.write(None, format, &temp, &items, progress)
         };
-        match result {
-            Ok(()) => fs::rename(&temp, archive),
-            Err(e) => {
-                let _ = fs::remove_file(&temp);
-                Err(e)
-            }
-        }
+        // the new archive isn't left beside the old one when it can't take
+        // its place (the old one open in another program)
+        result.and_then(|()| fs::rename(&temp, archive)).inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
     }
 }
 
@@ -127,7 +137,7 @@ impl Plugin for SevenZip {
             return Err(trf("{file} is missing in {dir}.", &[("file", &LIBRARY), ("dir", &display_path(dir))]));
         }
         let lib = Library::load(&path).map_err(|e| format!("{}: {e}", display_path(&path)))?;
-        Ok(SevenZip { lib })
+        Ok(SevenZip { lib, changing: Default::default() })
     }
 }
 
@@ -282,13 +292,46 @@ mod tests {
         assert!(ext_in("a.zip", WRITABLE) && !ext_in("a.rar", WRITABLE));
     }
 
+    /// Changes of one archive made at once all get into it, and a new
+    /// archive that can't take the old one's place isn't left beside it.
+    #[test]
+    fn changes_at_once_and_a_locked_archive() {
+        let Some(p) = library_path() else {
+            eprintln!("7z.dll not built; skipping");
+            return;
+        };
+        let z = SevenZip { lib: Library::load(&p).unwrap(), changing: Default::default() };
+        let t = tempfile::tempdir().unwrap();
+        let arc = t.path().join("a.7z");
+        let src = t.path().join("x.txt");
+        fs::write(&src, "x").unwrap();
+        z.add(&arc, &[(src.clone(), "first.txt".into())], &mut |_, _| true).unwrap();
+        std::thread::scope(|s| {
+            for i in 0..4 {
+                let (z, arc, src) = (&z, &arc, &src);
+                s.spawn(move || z.add(arc, &[(src.clone(), format!("n{i}.txt"))], &mut |_, _| true).unwrap());
+            }
+        });
+        let ix = z.list(&arc, "").unwrap();
+        for n in ["first.txt", "n0.txt", "n1.txt", "n2.txt", "n3.txt"] {
+            assert!(ix.exists(n), "{n} lost: {:?}", ix.items);
+        }
+        // open in another program that lets it be read, not replaced
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = fs::File::options().read(true).share_mode(1).open(&arc).unwrap(); // FILE_SHARE_READ
+        assert!(z.add(&arc, &[(src.clone(), "late.txt".into())], &mut |_, _| true).is_err());
+        drop(held);
+        let names: Vec<String> = fs::read_dir(t.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().all(|n| !n.ends_with(".new")), "{names:?}");
+    }
+
     #[test]
     fn round_trip_with_the_library() {
         let Some(p) = library_path() else {
             eprintln!("7z.dll not built; skipping");
             return;
         };
-        let z = SevenZip { lib: Library::load(&p).unwrap() };
+        let z = SevenZip { lib: Library::load(&p).unwrap(), changing: Default::default() };
         let names: Vec<String> = z.lib.formats.iter().map(|f| f.name.clone()).collect();
         for f in ["7z", "zip", "Rar5", "tar", "gzip"] {
             assert!(names.iter().any(|n| n.eq_ignore_ascii_case(f)), "{f} missing from {names:?}");

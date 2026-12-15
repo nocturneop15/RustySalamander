@@ -2,6 +2,11 @@
 
 The plugin's own versions, apart from the program's. Releases are tagged `7zip-v<version>` in the RustySalamander repository.
 
+## 0.6.1-alpha (unreleased)
+
+- **Fixed:** two changes of one archive at once (files dragged in while others are deleted from it) could lose one of them, or mix their output into a damaged archive: both wrote the new archive under the same name. Changes of one archive now wait for each other, each writing a file of its own.
+- **Fixed:** a changed archive that couldn't replace the old one (open in another program) left its new copy, `.<name>.<n>.new`, beside it; it is removed now.
+
 ## 0.6.0-alpha (2026-11-04)
 
 - **Dragged out of the window, files are read only as they are copied:** the plugin streams them out of the archive in its own order (a solid archive is decoded once), with no temporary copy. Built for plugin interface 8 (`stream`): needs RustySalamander 0.9.0-beta or later.
