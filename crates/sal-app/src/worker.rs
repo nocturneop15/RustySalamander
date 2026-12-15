@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -363,7 +363,22 @@ impl Job {
     /// Drain messages from the worker. Returns true once the job is finished.
     pub fn poll(&mut self) -> bool {
         let now = Instant::now();
-        while let Ok(m) = self.rx.try_recv() {
+        loop {
+            let m = match self.rx.try_recv() {
+                Ok(m) => m,
+                Err(TryRecvError::Empty) => break,
+                // the thread ended without saying it is done: it failed
+                // (a panic, written to the debug log). It counts as a failed
+                // operation, so what waits behind it in the queue goes on
+                Err(TryRecvError::Disconnected) => {
+                    if self.result.is_none() {
+                        crate::debuglog::write(format!("operation {} ended without a result", self.spec.id));
+                        self.prompt = None;
+                        self.result = Some(Err(tr("The operation stopped because of an error in the program (the debug log has the details).").to_owned()));
+                    }
+                    break;
+                }
+            };
             match m {
                 Msg::Progress(p) => {
                     self.rate.sample(now, p.bytes_done, p.bytes_total);
@@ -647,6 +662,69 @@ mod tests {
         assert_eq!(format_duration(Duration::from_secs(42)), "0:42");
         assert_eq!(format_duration(Duration::from_secs(725)), "12:05");
         assert_eq!(format_duration(Duration::from_secs(3723)), "1:02:03");
+    }
+
+    /// An operation whose thread dies (a panic) ends as failed, and the
+    /// queue behind it goes on.
+    #[test]
+    fn a_failing_thread_ends_its_operation() {
+        struct Boom;
+        impl FolderPlugin for Boom {
+            fn id(&self) -> &str {
+                "boom"
+            }
+            fn handles(&self, name: &str) -> bool {
+                name.ends_with(".boom")
+            }
+            fn can_write(&self, _: &Path) -> bool {
+                true
+            }
+            fn status(&self) -> String {
+                String::new()
+            }
+            fn list(&self, _: &Path, _: &str) -> io::Result<crate::plugins::Index> {
+                Ok(crate::plugins::Index { items: Vec::new(), complete: true })
+            }
+            fn extract(&self, _: &Path, _: &[String], _: &Path, _: &mut sal_plugin_api::Progress) -> io::Result<()> {
+                unreachable!()
+            }
+            fn add(&self, _: &Path, _: &[(PathBuf, String)], _: &mut sal_plugin_api::Progress) -> io::Result<()> {
+                unreachable!()
+            }
+            fn delete(&self, _: &Path, _: &[String], _: &mut sal_plugin_api::Progress) -> io::Result<()> {
+                unreachable!()
+            }
+            fn rename(&self, _: &Path, _: &str, _: &str, _: &mut sal_plugin_api::Progress) -> io::Result<()> {
+                unreachable!()
+            }
+            fn mkdir(&self, _: &Path, _: &str, _: &mut sal_plugin_api::Progress) -> io::Result<()> {
+                panic!("a bug in the plugin")
+            }
+        }
+        let ctx = egui::Context::default();
+        let t = tempfile::tempdir().unwrap();
+        let file = t.path().join("a.boom");
+        std::fs::write(&file, "").unwrap();
+        let (a, b) = (t.path().join("a"), t.path().join("b"));
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        std::fs::write(a.join("f.txt"), "x").unwrap();
+        let mut jobs = Jobs::default();
+        let boom: Arc<dyn FolderPlugin> = Arc::new(Boom);
+        jobs.add_with(&ctx, JobKind::Archive(FolderOp::MkDir), vec![file.join("new")], PathBuf::new(), Placement::Last, Some(PluginRef(boom)), JobOptions::default());
+        jobs.add(&ctx, JobKind::Transfer(OpKind::Copy), vec![a.join("f.txt")], b.clone(), Placement::Last);
+        let mut finished = Vec::new();
+        for _ in 0..500 {
+            finished.extend(jobs.poll(&ctx).into_iter().map(|j| j.result));
+            if jobs.is_idle() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(jobs.is_idle(), "the queue went on");
+        assert_eq!(finished.len(), 2);
+        assert!(finished[0].as_ref().is_some_and(|r| r.is_err()), "{:?}", finished[0]);
+        assert!(b.join("f.txt").exists());
     }
 
     #[test]

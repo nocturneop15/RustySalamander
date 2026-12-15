@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.22-beta (unreleased)
+
+- **Fixed:** an operation that failed because of an error in the program (a crash of its thread) stayed in the operations window forever, and every operation queued behind it waited for it, until the program was closed. It now ends as failed, saying so, and the queue goes on.
+
 ## 0.9.21-beta (2026-12-10)
 
 - **Fixed:** the main window no longer stays a sliver after a Remote Desktop reconnect (or anything else that shrinks it past what a drag could): smaller than 640×400 and not minimized, it grows back to that size, only on the side that is too small.
