@@ -24,6 +24,8 @@
 
 - **Safer updates:** a downloaded update (of the program or a plugin) is checked against the SHA-256 checksum GitHub publishes for it, so a file damaged on the way is never installed; a download that was cut or damaged is tried once more before an error is shown.
 
+- **Fixed:** downloading a plugin update again, while a file of the update downloaded before was in use, could leave that earlier update half deleted, and the half was put in place at the next start as if it were the plugin. The earlier update is now replaced whole or not at all (then an error says to try again after restarting).
+
 ## 0.9.21-beta (2026-12-10)
 
 - **Fixed:** the main window no longer stays a sliver after a Remote Desktop reconnect (or anything else that shrinks it past what a drag could): smaller than 640×400 and not minimized, it grows back to that size, only on the side that is too small.

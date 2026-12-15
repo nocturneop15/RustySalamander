@@ -579,7 +579,7 @@ pub fn install(ctx: &egui::Context, update: Update, how: How) -> Install {
                     Ok(Progress::Done { folder: target, copied, in_place: false })
                 }
                 (Target::Plugin { .. }, _) => {
-                    let _ = fs::remove_dir_all(&target);
+                    clear_staged(&target)?;
                     if let Some(dir) = target.parent() {
                         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
                     }
@@ -1136,6 +1136,24 @@ fn remove_aside_below(dir: &Path) {
 /// Where the update of the plugin in `dir` waits: `plugins\.updates\<folder>`.
 pub fn staged_dir(dir: &Path) -> Option<PathBuf> {
     Some(dir.parent()?.join(STAGED).join(dir.file_name()?))
+}
+
+/// Take away an update of a plugin staged before (`target`, from
+/// [`staged_dir`]) for a new one. Moved aside whole first: deleted where it
+/// is, a file in use would stop it halfway, and the half left would be put
+/// in place at the next start as if it were the plugin. When it can't be
+/// moved, it stays whole and the new update isn't staged (an error).
+fn clear_staged(target: &Path) -> Result<(), String> {
+    let Some(name) = target.file_name() else { return Ok(()) };
+    // not taken for a staged plugin at start (a name starting with a dot);
+    // what is left of it now or before goes the next time
+    let old = target.with_file_name(format!(".{}.old", name.to_string_lossy()));
+    let _ = fs::remove_dir_all(&old);
+    if fs::symlink_metadata(target).is_ok() {
+        fs::rename(target, &old).map_err(|e| format!("the update staged before can't be replaced ({}: {e}); try again after restarting the program", target.display()))?;
+        let _ = fs::remove_dir_all(&old);
+    }
+    Ok(())
 }
 
 /// The plan of putting the update of the plugin folder `name` in place.
@@ -1795,6 +1813,21 @@ mod tests {
             .success();
         assert!(ok);
         let staged = staged_dir(&dir).unwrap();
+        // one staged before is replaced whole; when it can't be (a file in
+        // it in use), it stays whole, never half deleted
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::create_dir_all(staged.join("sub")).unwrap();
+            fs::write(staged.join("a.txt"), "a").unwrap();
+            fs::write(staged.join("sub").join("busy.dll"), "b").unwrap();
+            let held = fs::OpenOptions::new().read(true).share_mode(0).open(staged.join("sub").join("busy.dll")).unwrap();
+            assert!(clear_staged(&staged).unwrap_err().contains("can't be replaced"));
+            assert!(staged.join("a.txt").exists() && staged.join("sub").join("busy.dll").exists(), "left whole");
+            drop(held);
+            clear_staged(&staged).unwrap();
+            assert!(!staged.exists() && !staged.with_file_name(format!(".{}.old", staged.file_name().unwrap().to_string_lossy())).exists());
+            clear_staged(&staged).unwrap();
+        }
         assert_eq!(staged, plugins.join(".updates").join("scp"));
         fs::create_dir_all(staged.parent().unwrap()).unwrap();
         unpack_plugin(&fs::read(&zip).unwrap(), &staged).unwrap();
