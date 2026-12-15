@@ -5,6 +5,7 @@ The plugin's own versions, apart from the program's. Releases are tagged `scp-v<
 ## 0.6.2-alpha (unreleased)
 
 - **Fixed:** copying a folder that holds a link (junction) to a folder it is in, to the server, ended the whole program (the copy went round the loop until it ran out of stack). It now stops with an error that names the folder.
+- **Fixed:** a server was refused as having a changed key when the plugin's own `known_hosts` had an old key for it, even though `~/.ssh/known_hosts` had its current one. As in OpenSSH, a key is now trusted when any of the files has it, and refused as changed only when none does.
 
 ## 0.6.1-alpha (2026-11-11)
 

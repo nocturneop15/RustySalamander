@@ -338,6 +338,10 @@ fn a_session_with_an_sftp_server() {
     let other = fs::read_to_string(other_key.with_extension("pub")).unwrap();
     let other: Vec<&str> = other.split_whitespace().collect();
     fs::write(data.join("known_hosts"), format!("[127.0.0.1]:{port} {} {}\n", other[0], other[1])).unwrap();
+    // ... unless another file has its current key (as OpenSSH decides)
+    let Reply::Mount(_) = login(&[]).unwrap() else { panic!("the current key in the SCP plugin's file") };
+    p.close(&root);
+    fs::remove_file(t.path().join("plugins").join("scp").join("known_hosts")).unwrap();
     let e = login(&[]).unwrap_err();
     assert!(e.kind() == io::ErrorKind::PermissionDenied && e.to_string().starts_with("WARNING"), "{e}");
 

@@ -546,12 +546,13 @@ impl Certificates {
     /// Remember `fingerprint` for this server, in place of an older one.
     fn remember(&self, fingerprint: &str) {
         let key = self.key();
-        let mut lines: Vec<String> = std::fs::read_to_string(&self.file).unwrap_or_default().lines().filter(|l| l.split(' ').next() != Some(&key)).map(str::to_owned).collect();
-        lines.push(format!("{key} {fingerprint}"));
-        if let Some(dir) = self.file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(&self.file, lines.join("\n") + "\n");
+        // read and written whole under the file's lock (another connection,
+        // another copy of the program), never left half written
+        let _ = sal_plugin_api::settings::locked(&self.file, || {
+            let mut lines: Vec<String> = std::fs::read_to_string(&self.file).unwrap_or_default().lines().filter(|l| l.split(' ').next() != Some(&key)).map(str::to_owned).collect();
+            lines.push(format!("{key} {fingerprint}"));
+            sal_plugin_api::settings::replace(&self.file, &(lines.join("\n") + "\n"))
+        });
     }
 }
 

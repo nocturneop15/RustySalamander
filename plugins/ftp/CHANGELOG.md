@@ -6,6 +6,8 @@ The plugin's own versions, apart from the program's. Releases are tagged `ftp-v<
 
 - **Fixed:** copying a folder that holds a link (junction) to a folder it is in, to the server, ended the whole program (the copy went round the loop until it ran out of stack). It now stops with an error that names the folder.
 - **Fixed:** a download cut short on the way (a proxy or firewall closing the data connection, a server whose disk filled up) while the server still reported success was taken as complete: the copy had only the first part of the file. A file that arrives with fewer bytes than the server listed is now an error, and the incomplete copy is removed.
+- **Fixed:** an SFTP server was refused as having a changed key when the plugin's own `known_hosts` had an old key for it, even though `~/.ssh/known_hosts` or the SCP plugin's file had its current one. As in OpenSSH, a key is now trusted when any of the files has it, and refused as changed only when none does.
+- **Fixed:** the list of accepted certificates (`known_certificates`) was rewritten in place, so a crash while saving could lose every certificate accepted before; it is now written whole beside it and put in its place, one connection at a time.
 
 ## 0.1.2-alpha (2026-11-11)
 

@@ -75,6 +75,36 @@ struct Client {
     seen: Arc<Mutex<Option<HostKey>>>,
 }
 
+/// What the known_hosts `files` say of the server `host:port`'s `key`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Known {
+    Trusted,
+    /// A file has another key for the server, and none has this one.
+    Changed,
+    Unknown,
+}
+
+/// [`Known`], as OpenSSH decides it: the key is trusted when any of the
+/// files has it; it has changed only when one has another key for the
+/// server and none has this one (an old line in one file doesn't outweigh
+/// the current key in another). A file that can't be read trusts nothing.
+pub(crate) fn known(host: &str, port: u16, key: &keys::PublicKey, files: &[PathBuf]) -> Known {
+    let mut changed = false;
+    for path in files.iter().filter(|p| p.is_file()) {
+        match known_hosts::check_known_hosts_path(host, port, key, path) {
+            Ok(true) => return Known::Trusted,
+            Ok(false) => {}
+            Err(keys::Error::KeyChanged { .. }) => changed = true,
+            Err(_) => {}
+        }
+    }
+    if changed {
+        Known::Changed
+    } else {
+        Known::Unknown
+    }
+}
+
 impl client::Handler for Client {
     type Error = russh::Error;
 
@@ -83,16 +113,13 @@ impl client::Handler for Client {
             return Ok(false); // host certificates aren't supported
         };
         let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
-        for path in self.keys.read.iter().filter(|p| p.is_file()) {
-            match known_hosts::check_known_hosts_path(&self.host, self.port, key, path) {
-                Ok(true) => return Ok(true),
-                Ok(false) => {}
-                Err(keys::Error::KeyChanged { .. }) => {
-                    *self.seen.lock().unwrap() = Some(HostKey::Changed { fingerprint });
-                    return Ok(false);
-                }
-                Err(_) => {} // an unreadable file trusts nothing
+        match known(&self.host, self.port, key, &self.keys.read) {
+            Known::Trusted => return Ok(true),
+            Known::Changed => {
+                *self.seen.lock().unwrap() = Some(HostKey::Changed { fingerprint });
+                return Ok(false);
             }
+            Known::Unknown => {}
         }
         if self.keys.accept.as_deref() == Some(fingerprint.as_str()) {
             if let Some(dir) = self.keys.learn.parent() {

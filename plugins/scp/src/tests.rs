@@ -35,6 +35,29 @@ fn keygen(path: &Path, passphrase: &str) {
     assert!(ok, "ssh-keygen failed");
 }
 
+/// A key is trusted when any known_hosts file has it, even when another
+/// has an older key for the server; changed only when none has it.
+#[test]
+fn host_keys_in_several_files() {
+    let t = tempfile::tempdir().unwrap();
+    let (now, old) = (t.path().join("now"), t.path().join("old"));
+    keygen(&now, "");
+    keygen(&old, "");
+    let line = |k: &Path| {
+        let text = fs::read_to_string(k.with_extension("pub")).unwrap();
+        let w: Vec<&str> = text.split_whitespace().collect();
+        format!("[example.org]:2222 {} {}\n", w[0], w[1])
+    };
+    let (stale, current) = (t.path().join("plugin_known_hosts"), t.path().join("ssh_known_hosts"));
+    fs::write(&stale, line(&old)).unwrap();
+    fs::write(&current, line(&now)).unwrap();
+    let key = keys::load_public_key(now.with_extension("pub")).unwrap();
+    let k = |files: &[PathBuf]| crate::ssh::known("example.org", 2222, &key, files);
+    assert_eq!(k(&[stale.clone(), current.clone()]), crate::ssh::Known::Trusted, "the stale line comes first");
+    assert_eq!(k(&[stale.clone()]), crate::ssh::Known::Changed);
+    assert_eq!(k(&[t.path().join("none")]), crate::ssh::Known::Unknown);
+}
+
 /// Where each channel's input goes: data, then `None` at its end.
 type Stdins = Arc<Mutex<HashMap<ChannelId, mpsc::UnboundedSender<Option<Vec<u8>>>>>>;
 
