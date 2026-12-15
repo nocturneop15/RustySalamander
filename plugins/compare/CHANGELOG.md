@@ -2,7 +2,7 @@
 
 The plugin's own versions, apart from the program's. Releases are tagged `compare-v<version>` in the RustySalamander repository.
 
-## 0.1.11-alpha (unreleased)
+## 0.1.11-alpha (2026-12-15)
 
 - **Fixed:** a folder that one side has but can't list (no rights to it) was shown as **the same**, whatever it held; it is shown as different now.
 - **Links and junctions are compared:** they were left out of a comparison, so two links of the same name pointing to different places were never shown as different, and a link on one side against a file on the other showed as only on one side. They are now items of their own, the same when they point to the same place; they are still never followed, so a comparison can't loop.

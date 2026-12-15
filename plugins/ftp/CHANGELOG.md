@@ -2,16 +2,16 @@
 
 The plugin's own versions, apart from the program's. Releases are tagged `ftp-v<version>` in the RustySalamander repository.
 
-## 0.1.3-alpha (unreleased)
+## 0.1.3-alpha (2026-12-15)
 
 - **Fixed:** copying a folder that holds a link (junction) to a folder it is in, to the server, ended the whole program (the copy went round the loop until it ran out of stack). It now stops with an error that names the folder.
 - **Fixed:** a download cut short on the way (a proxy or firewall closing the data connection, a server whose disk filled up) while the server still reported success was taken as complete: the copy had only the first part of the file. A file that arrives with fewer bytes than the server listed is now an error, and the incomplete copy is removed.
 - **Fixed:** an SFTP server was refused as having a changed key when the plugin's own `known_hosts` had an old key for it, even though `~/.ssh/known_hosts` or the SCP plugin's file had its current one. As in OpenSSH, a key is now trusted when any of the files has it, and refused as changed only when none does.
 - **Fixed:** the list of accepted certificates (`known_certificates`) was rewritten in place, so a crash while saving could lose every certificate accepted before; it is now written whole beside it and put in its place, one connection at a time.
-
 - **Fixed:** an IPv6 server typed with a port in brackets, `[::1]:2121`, was taken as the server `::1]:2121` on port 21. The bracketed form is read as it should be; a bare `::1` is still taken whole, its colons no port.
 - **Fixed:** a server without MLSD whose folder listing the plugin couldn't read (dates in the ISO form, `2024-05-01 13:45`, as some servers are set up to give them) showed every folder as **empty**, as if the files were gone. ISO dates are read now, and a listing the plugin can't read at all is an error saying so. Pipes and sockets on the server show as files instead of being left out.
 - **Fixed:** after an error inside the plugin during a transfer (a fault in it, or an answer from a server it couldn't handle), the connection it used was lost to the server's three: after three such errors, everything on that server waited forever, and the program looked stuck. The connection's place is now always given back.
+
 ## 0.1.2-alpha (2026-11-11)
 
 - **No command smuggled to the server:** a line break in a path or in the password is refused (it would have ended the FTP command and started another one); the server and user names may not contain control characters, and a server name is at most 253 characters.

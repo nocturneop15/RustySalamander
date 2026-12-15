@@ -1,29 +1,18 @@
 # Changelog
 
-## 0.9.22-beta (unreleased)
+## 0.9.22-beta (2026-12-15)
 
 - **Fixed:** an operation that failed because of an error in the program (a crash of its thread) stayed in the operations window forever, and every operation queued behind it waited for it, until the program was closed. It now ends as failed, saying so, and the queue goes on.
-
 - **Fixed:** Cancel (or Cancel all) pressed at the moment an operation was about to ask about a file it would overwrite, or an error, didn't always cancel: the question still came up, even for an operation in the background, and the operation, with those queued behind it, waited until it was answered. Such a question is now answered Cancel at once and never shown.
-
 - **Fixed:** a move to another drive could lose files to a power cut: the originals were deleted while their copies could still be only in Windows' memory, not on the disk. Each copy is now written to the disk before its original is deleted, whatever **Verify** is set to (moves between drives are a little slower for it; moves on one drive are renames and unchanged).
-
 - **Fixed:** the settings (`config.toml`) and the plugins' own files, saved by writing a new file and putting it in place of the old one, could be left empty by a power cut just after a save: the new file's name was saved before its contents reached the disk. Each is now on the disk before it takes the old one's place.
-
 - **Fixed:** an update installed **in a new folder** that stopped while copying the settings (the program ended, a file held open) left a folder with the new version and settings cut short or missing: every new try then failed with "… already exists" until the folder was deleted by hand, and a damaged `config.toml` could start the new version with all settings at their defaults. The settings are now copied into the hidden folder the new version is unpacked into, and it gets its name only when both are complete; a failed try leaves nothing behind.
-
 - **Fixed:** a damaged settings file (`config.toml` with a value of the wrong kind, or cut short) was read as all settings at their defaults, without a word: folders, hot paths, shortcuts and the rest seemed lost, and the file was overwritten at the next change. What can be read of it is now kept, only what can't is back at its default, the program says so when it starts, and the damaged file is kept beside as `config.toml.damaged`.
-
 - **Fixed:** a plugin turned off in Settings kept running when files had been dragged out of it (the folder Windows reads them from held it), and other programs could still read through it; each time it was turned on again, another copy of it started, the old one never ending. Its dragged-out files now go when it is turned off, and a plugin turned on again never uses those of the old copy.
-
 - **Fixed:** with more than ten searches kept, the oldest went even when a panel was showing it: the panel's files vanished from under it. The oldest one no panel shows goes now.
-
 - **Fixed:** a copied file whose read-only mark couldn't be set at the end (some network drives refuse it) was left at the target although the copy was reported as failed; the next try then found it there as a conflict. It is removed with the failure now.
-
 - **Fixed:** a broken plugin file whose description lacks its functions is listed as broken in Settings instead of crashing the program when started; a DLL in the plugins folder that turns out not to be a plugin is let go at once instead of staying loaded.
-
 - **Safer updates:** a downloaded update (of the program or a plugin) is checked against the SHA-256 checksum GitHub publishes for it, so a file damaged on the way is never installed; a download that was cut or damaged is tried once more before an error is shown.
-
 - **Fixed:** downloading a plugin update again, while a file of the update downloaded before was in use, could leave that earlier update half deleted, and the half was put in place at the next start as if it were the plugin. The earlier update is now replaced whole or not at all (then an error says to try again after restarting).
 
 ## 0.9.21-beta (2026-12-10)

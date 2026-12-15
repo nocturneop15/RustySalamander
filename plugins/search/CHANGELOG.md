@@ -2,7 +2,7 @@
 
 The plugin's own versions, apart from the program's. Releases are tagged `search-v<version>` in the RustySalamander repository.
 
-## 0.5.7-alpha (unreleased)
+## 0.5.7-alpha (2026-12-15)
 
 - **Fixed:** copying a large file out of the results couldn't be cancelled until the whole file was copied; it is copied a megabyte at a time now, Cancel stops it inside the file, and the half-copied file is removed.
 - **Fixed:** a found folder with a link or junction to a folder inside it couldn't be copied (the link was copied as a file, which fails); it is copied as the folder it leads to (as Explorer does). A link leading back into the folder being copied is an error saying so, instead of copying without end.

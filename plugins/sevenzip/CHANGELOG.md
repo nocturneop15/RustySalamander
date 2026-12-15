@@ -2,7 +2,7 @@
 
 The plugin's own versions, apart from the program's. Releases are tagged `7zip-v<version>` in the RustySalamander repository.
 
-## 0.6.1-alpha (unreleased)
+## 0.6.1-alpha (2026-12-15)
 
 - **Fixed:** two changes of one archive at once (files dragged in while others are deleted from it) could lose one of them, or mix their output into a damaged archive: both wrote the new archive under the same name. Changes of one archive now wait for each other, each writing a file of its own.
 - **Fixed:** a changed archive that couldn't replace the old one (open in another program) left its new copy, `.<name>.<n>.new`, beside it; it is removed now.
