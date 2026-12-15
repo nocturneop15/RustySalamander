@@ -2,6 +2,10 @@
 
 The plugin's own versions, apart from the program's. Releases are tagged `compare-v<version>` in the RustySalamander repository.
 
+## 0.1.12-alpha (2026-12-16)
+
+- **Light theme in light grey, with sharp letters:** the comparison window follows the program's light theme (RustySalamander 0.9.23-beta): light grey instead of near white, and dark text without the blurred halo around each letter. With older programs its letters stay as they were.
+
 ## 0.1.11-alpha (2026-12-15)
 
 - **Fixed:** a folder that one side has but can't list (no rights to it) was shown as **the same**, whatever it held; it is shown as different now.

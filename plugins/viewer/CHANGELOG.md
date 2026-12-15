@@ -2,6 +2,10 @@
 
 The plugin's own versions, apart from the program's. Releases are tagged `viewer-v<version>` in the RustySalamander repository.
 
+## 0.7.5-alpha (2026-12-16)
+
+- **Light theme in light grey, with sharp letters:** the viewer window follows the program's light theme (RustySalamander 0.9.23-beta): light grey instead of near white, and dark text without the blurred halo around each letter. With older programs its letters stay as they were.
+
 ## 0.7.4-alpha (2026-11-24)
 
 - **Line numbers:** the Text view shows each line's number left of it, on from the start; **Line numbers** in the toolbar or **Ctrl+L** turns them off and on. They stand in a column in the colors of the panels' footer, and stay in place when a long line is scrolled sideways, and with Wrap on, each number is beside its line's first row. Of a file too large to show whole, the lines are counted from the start of the part shown.

@@ -3438,7 +3438,7 @@ version = "0.9.23-beta"
 
 [[package]]
 name = "sal-plugin-compare"
-version = "0.1.11-alpha"
+version = "0.1.12-alpha"
 dependencies = [
  "regex",
  "sal-core",
@@ -3497,7 +3497,7 @@ dependencies = [
 
 [[package]]
 name = "sal-plugin-viewer"
-version = "0.7.4-alpha"
+version = "0.7.5-alpha"
 dependencies = [
  "regex",
  "sal-core",

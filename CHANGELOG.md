@@ -1,10 +1,14 @@
 # Changelog
 
-## 0.9.23-beta (unreleased)
+## 0.9.23-beta (2026-12-16)
 
+- **Light theme in light grey:** windows and panels are light grey instead of near white, text fields a lighter grey, buttons a few shades darker; the dark theme is unchanged.
+- **Sharp letters in the light theme:** dark text on a light background was drawn with a blurred halo around each letter (egui strengthens a letter's faint edges, which suits light text on dark only). The light theme now draws the edges as they are, with darker text; the viewer's and the comparison's windows too (Viewer 0.7.5-alpha, Compare 0.1.12-alpha).
+- **Settings → Plugins drawn like the panels:** the list of plugins has the panels' rows and header, and a click anywhere on a row selects it; a plugin's shortcuts are shown as in Settings → Keyboard shortcuts.
 - **Settings → Plugins, new:** one list of every plugin, installed or not: the official ones, those of repositories you added, and those copied in by hand, each with where it comes from (**Official** or **Custom**), whether it is installed and whether it is on. The plugin selected is shown on the right, alone: what it is, where it comes from, **Install**, **Update to …**, **Uninstall…**, on or off, and its settings (the files it opens, its shortcuts, its state). The list of official plugins is kept for when GitHub can't be reached.
 - **Plugins install without a restart:** **Install** downloads a plugin you don't have and turns it on at once. Official plugins not installed are no longer offered in the update window; they are in Settings → Plugins.
 - **Plugins can be uninstalled:** **Uninstall…** turns the plugin off at once and removes it at the next start (**Keep it** until then undoes it). What it saved is kept aside and comes back when it is installed again, unless you tick **Also delete what it saved**.
+- **Fixed (before release):** opening Settings on the Plugins tab could crash the program at once (the window grew taller than the graphics card allows).
 - **Plugins from other repositories:** **Add repository…** lists the plugin of a GitHub repository that describes it in `rustysalamander-plugin.toml`, marked **Custom** and not checked by RustySalamander; installing one asks first. A repository that signs its releases (minisign) has its key remembered at the first install, and a later download not signed with it is refused, as is a key that changed. How to publish a plugin this way is in docs/PLUGINS.md.
 
 ## 0.9.22-beta (2026-12-15)
