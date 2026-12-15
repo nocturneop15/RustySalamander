@@ -1368,12 +1368,16 @@ impl App {
         if let Some(f) = &flat {
             plugins::add_mount(f, plugin.id(), f, Some((&trf("{name} (all in one list)", &[("name", &name)]), &r.refresh)));
         }
-        // the oldest results go when there are too many
+        // the oldest results go when there are too many, but never ones a
+        // panel shows (they would vanish from under it)
         let open = plugins::mounts();
         self.kept_results.retain(|set| set.iter().any(|r| open.iter().any(|(o, _)| o == r)));
         self.kept_results.push(std::iter::once(root.clone()).chain(flat.clone()).collect());
         while self.kept_results.len() > MAX_RESULTS {
-            for r in self.kept_results.remove(0) {
+            let shown = |set: &Vec<PathBuf>| set.iter().any(|r| self.panels.iter().any(|p| p.path().starts_with(r)));
+            let newest = self.kept_results.len() - 1;
+            let Some(oldest) = self.kept_results[..newest].iter().position(|set| !shown(set)) else { break };
+            for r in self.kept_results.remove(oldest) {
                 self.close_connection(&r);
             }
             self.status.clear();
@@ -8554,7 +8558,12 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let mut ui = Ui::new(t.path(), t.path());
         let plugin: Arc<dyn FolderPlugin> = Arc::new(MemServer { files: Default::default(), closed: Default::default() });
+        ui.app.plugins.active.push(plugin.clone());
+        for p in &mut ui.app.panels {
+            p.plugins = ui.app.plugins.active.clone();
+        }
         let root = |n: usize, list: bool| sal_plugin_api::mount_root("limit", &if list { format!("{n}-list") } else { n.to_string() });
+        let hidden = ui.app.vis();
         for n in 1..=12 {
             let r = plugins::Results {
                 title: format!("search {n}"),
@@ -8567,15 +8576,21 @@ mod tests {
             ui.app.open_results(plugin.clone(), r);
             // as if a panel showed it, so the next search keeps it
             ui.app.results = None;
+            // the first one a panel does show: it stays, the next oldest go
+            if n == 1 {
+                ui.app.act().load(&root(1, true), hidden, None).unwrap();
+            }
         }
         let open: Vec<PathBuf> = plugins::mounts().into_iter().map(|(r, _)| r).filter(|r| r.to_string_lossy().starts_with(r"\\?\limit\")).collect();
         for n in 1..=12 {
-            let kept = n > 2;
+            let kept = n == 1 || n > 3;
             assert_eq!(open.contains(&root(n, false)), kept, "search {n}");
             assert_eq!(open.contains(&root(n, true)), kept, "search {n}, its list");
         }
         assert_eq!(ui.app.kept_results.len(), 10);
-        for n in 3..=12 {
+        let home = t.path().to_path_buf();
+        ui.app.act().load(&home, hidden, None).unwrap();
+        for n in (1..=12).filter(|&n| n == 1 || n > 3) {
             ui.app.close_connection(&root(n, false));
             ui.app.close_connection(&root(n, true));
         }

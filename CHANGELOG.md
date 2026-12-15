@@ -16,6 +16,8 @@
 
 - **Fixed:** a plugin turned off in Settings kept running when files had been dragged out of it (the folder Windows reads them from held it), and other programs could still read through it; each time it was turned on again, another copy of it started, the old one never ending. Its dragged-out files now go when it is turned off, and a plugin turned on again never uses those of the old copy.
 
+- **Fixed:** with more than ten searches kept, the oldest went even when a panel was showing it: the panel's files vanished from under it. The oldest one no panel shows goes now.
+
 ## 0.9.21-beta (2026-12-10)
 
 - **Fixed:** the main window no longer stays a sliver after a Remote Desktop reconnect (or anything else that shrinks it past what a drag could): smaller than 640×400 and not minimized, it grows back to that size, only on the side that is too small.
