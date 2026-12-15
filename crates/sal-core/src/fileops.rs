@@ -544,8 +544,9 @@ impl Ctx<'_> {
                 }
             }
             output.set_modified(md.modified()?)?;
-            if self.verify != Verify::None {
-                // on the disk before it is checked
+            if self.verify != Verify::None || self.durable() {
+                // on the disk before it is checked, or before a move
+                // deletes the original
                 output.sync_all()?;
             }
             Ok(())
@@ -644,9 +645,10 @@ impl Ctx<'_> {
         self.progress.bytes_done = start + len;
         let result = (|| -> io::Result<()> {
             // times and attributes came with the copy
-            if self.verify != Verify::None {
-                // on the disk before it is checked (writable for that: a
-                // read-only original gives a read-only copy, set back below)
+            if self.verify != Verify::None || self.durable() {
+                // on the disk before it is checked, or before a move deletes
+                // the original (writable for that: a read-only original
+                // gives a read-only copy, set back below)
                 if md.permissions().readonly() {
                     let mut perms = md.permissions();
                     #[allow(clippy::permissions_set_readonly_false)]
@@ -654,6 +656,8 @@ impl Ctx<'_> {
                     fs::set_permissions(dst, perms)?;
                 }
                 fs::OpenOptions::new().write(true).open(dst)?.sync_all()?;
+            }
+            if self.verify != Verify::None {
                 // what the original has now: it changed while copied if not `len`
                 let now = fs::metadata(src)?.len();
                 self.check_copy(src, dst, len, now, None)?;
@@ -843,6 +847,14 @@ impl Ctx<'_> {
             self.progress.verifying = false;
         }
         Ok(())
+    }
+
+    /// Whether each copy must be on the disk when it is complete: in a move
+    /// across volumes, whose originals are deleted next. Without it, a power
+    /// cut after the original is gone could leave a copy whose data never
+    /// reached the disk.
+    fn durable(&self) -> bool {
+        self.copied_ids.is_some()
     }
 
     /// Move across volumes: copy, then delete the source only when all of it
@@ -2592,6 +2604,10 @@ mod tests {
         fs::create_dir_all(src.join("empty")).unwrap();
         fs::write(src.join("a.txt"), "a").unwrap();
         fs::write(src.join("sub").join("b.txt"), "b").unwrap();
+        // a read-only file: written to the disk before its original goes,
+        // and read-only again afterwards
+        fs::write(src.join("ro.txt"), "ro").unwrap();
+        set_readonly(&src.join("ro.txt"));
         let dst = t.path().join("dst");
         // as the copy across volumes does it, here on one
         let mut obs = Noted::new(ConflictAction::Cancel);
@@ -2599,6 +2615,8 @@ mod tests {
         assert_eq!(ctx.move_by_copy(&src, &dst, None), Ok(true));
         assert!(!src.exists());
         assert_eq!(fs::read_to_string(dst.join("sub").join("b.txt")).unwrap(), "b");
+        assert!(fs::metadata(dst.join("ro.txt")).unwrap().permissions().readonly());
+        clear_readonly(&dst.join("ro.txt"));
         // the same, but b.txt replaced after it was copied
         fs::create_dir_all(src.join("sub")).unwrap();
         fs::write(src.join("a.txt"), "a").unwrap();
