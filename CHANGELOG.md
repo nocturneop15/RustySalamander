@@ -4,6 +4,8 @@
 
 - **Fixed:** an operation that failed because of an error in the program (a crash of its thread) stayed in the operations window forever, and every operation queued behind it waited for it, until the program was closed. It now ends as failed, saying so, and the queue goes on.
 
+- **Fixed:** Cancel (or Cancel all) pressed at the moment an operation was about to ask about a file it would overwrite, or an error, didn't always cancel: the question still came up, even for an operation in the background, and the operation, with those queued behind it, waited until it was answered. Such a question is now answered Cancel at once and never shown.
+
 ## 0.9.21-beta (2026-12-10)
 
 - **Fixed:** the main window no longer stays a sliver after a Remote Desktop reconnect (or anything else that shrinks it past what a drag could): smaller than 640×400 and not minimized, it grows back to that size, only on the side that is too small.

@@ -290,7 +290,10 @@ impl ChannelObserver {
 
 impl OpObserver for ChannelObserver {
     fn progress(&mut self, p: &Progress) -> bool {
-        let _ = self.tx.send(Msg::Progress(p.clone()));
+        // nobody follows the operation any more (its window's job is gone): it stops
+        if self.tx.send(Msg::Progress(p.clone())).is_err() {
+            return false;
+        }
         self.ctx.request_repaint();
         // paused: wait here, between two chunks of a file
         while self.paused.load(Ordering::Relaxed) && !self.cancel.load(Ordering::Relaxed) {
@@ -311,6 +314,14 @@ impl OpObserver for ChannelObserver {
             Some(Reply::Error(a)) => a,
             _ => ErrorAction::Cancel,
         }
+    }
+}
+
+/// The answer Cancel to the question `p`.
+fn cancel_reply(p: &Prompt) -> Reply {
+    match p {
+        Prompt::Conflict { .. } => Reply::Conflict(ConflictAction::Cancel),
+        Prompt::Error { .. } => Reply::Error(ErrorAction::Cancel),
     }
 }
 
@@ -393,6 +404,12 @@ impl Job {
                     }
                 }
                 Msg::Prompt(p) => {
+                    // asked after Cancel was pressed (sent before the flag
+                    // was seen): answered Cancel, never shown
+                    if self.cancel.load(Ordering::Relaxed) {
+                        let _ = self.reply.send(cancel_reply(&p));
+                        continue;
+                    }
                     // waiting for an answer doesn't count as transfer time
                     self.rate.pause(now);
                     self.prompt = Some(p);
@@ -441,10 +458,7 @@ impl Job {
         self.cancel.store(true, Ordering::Relaxed);
         // unblock a worker waiting on a prompt
         if let Some(p) = self.prompt.take() {
-            let _ = self.reply.send(match p {
-                Prompt::Conflict { .. } => Reply::Conflict(ConflictAction::Cancel),
-                Prompt::Error { .. } => Reply::Error(ErrorAction::Cancel),
-            });
+            let _ = self.reply.send(cancel_reply(&p));
         }
     }
 
@@ -662,6 +676,36 @@ mod tests {
         assert_eq!(format_duration(Duration::from_secs(42)), "0:42");
         assert_eq!(format_duration(Duration::from_secs(725)), "12:05");
         assert_eq!(format_duration(Duration::from_secs(3723)), "1:02:03");
+    }
+
+    /// Cancel pressed while the operation's question is on its way: the
+    /// question is answered Cancel, never shown, and the operation ends.
+    #[test]
+    fn cancel_before_the_question_arrives() {
+        let ctx = egui::Context::default();
+        let t = tempfile::tempdir().unwrap();
+        let (a, b) = (t.path().join("a"), t.path().join("b"));
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        std::fs::write(a.join("f.txt"), "new").unwrap();
+        std::fs::write(b.join("f.txt"), "old").unwrap();
+        let mut jobs = Jobs::default();
+        jobs.add(&ctx, JobKind::Transfer(OpKind::Copy), vec![a.join("f.txt")], b.clone(), Placement::Now);
+        // the conflict question is sent by now, not yet taken by poll
+        std::thread::sleep(Duration::from_millis(500));
+        jobs.running[0].cancel();
+        assert!(jobs.running[0].prompt.is_none(), "not shown yet");
+        let mut result = None;
+        for _ in 0..500 {
+            if let Some(j) = jobs.poll(&ctx).pop() {
+                result = j.result;
+                break;
+            }
+            assert!(jobs.running[0].prompt.is_none(), "no question after Cancel");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(result.is_some_and(|r| r.is_ok_and(|s| s.cancelled)), "ended as cancelled");
+        assert_eq!(std::fs::read_to_string(b.join("f.txt")).unwrap(), "old");
     }
 
     /// An operation whose thread dies (a panic) ends as failed, and the
