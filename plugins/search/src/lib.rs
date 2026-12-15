@@ -401,22 +401,62 @@ fn tree_inner(dir: &Path, real: &Path) -> String {
 }
 
 /// Copy the folder `from` with its contents to `to`; `progress` gets the
-/// bytes and returns false to cancel.
+/// bytes copied since it was last called and returns false to cancel. A
+/// link or junction to a folder is copied as the folder it shows (as
+/// Explorer does), but never one leading back into the tree being copied.
 fn copy_dir(from: &Path, to: &Path, progress: &mut dyn FnMut(u64) -> bool) -> io::Result<()> {
-    fs::create_dir_all(to)?;
-    for e in fs::read_dir(from)? {
-        let e = e?;
-        let (src, dst) = (e.path(), to.join(e.file_name()));
-        if e.file_type()?.is_dir() {
-            copy_dir(&src, &dst, progress)?;
-        } else {
-            let n = fs::copy(&src, &dst)?;
-            if !progress(n) {
+    fn walk(from: &Path, to: &Path, progress: &mut dyn FnMut(u64) -> bool, branch: &mut Vec<PathBuf>) -> io::Result<()> {
+        let real = fs::canonicalize(from)?;
+        if branch.contains(&real) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, trf("The folder {folder} contains a link to a folder it is in: it would never end, so it can't be copied.", &[("folder", &from.display())])));
+        }
+        branch.push(real);
+        fs::create_dir_all(to)?;
+        for e in fs::read_dir(from)? {
+            let e = e?;
+            let (src, dst) = (e.path(), to.join(e.file_name()));
+            // a link is what it leads to (not the link's own type)
+            if fs::metadata(&src)?.is_dir() {
+                walk(&src, &dst, progress, branch)?;
+            } else {
+                copy_file(&src, &dst, progress)?;
+            }
+        }
+        branch.pop();
+        Ok(())
+    }
+    walk(from, to, progress, &mut Vec::new())
+}
+
+/// Copy the file `from` to `to` a megabyte at a time, so that `progress`
+/// (the bytes of each part; false cancels) can stop it inside a large
+/// file; a copy cancelled or failed isn't left behind. The time it was
+/// changed and its read-only mark come along.
+fn copy_file(from: &Path, to: &Path, progress: &mut dyn FnMut(u64) -> bool) -> io::Result<()> {
+    use std::io::{Read, Write};
+    let md = fs::metadata(from)?;
+    let mut input = fs::File::open(from)?;
+    let r = (|| {
+        let mut output = fs::File::create(to)?;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = input.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            output.write_all(&buf[..n])?;
+            if !progress(n as u64) {
                 return Err(io::Error::new(io::ErrorKind::Interrupted, tr("Cancelled.")));
             }
         }
+        output.set_modified(md.modified()?)?;
+        drop(output);
+        fs::set_permissions(to, md.permissions())
+    })();
+    if r.is_err() {
+        let _ = fs::remove_file(to);
     }
-    Ok(())
+    r
 }
 
 /// Move to the Recycle Bin.
@@ -530,7 +570,10 @@ impl FolderPlugin for Search {
                 if let Some(parent) = to.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                done += fs::copy(&f.real, &to)?;
+                copy_file(&f.real, &to, &mut |n| {
+                    done += n;
+                    progress(done, total.max(done))
+                })?;
             }
         }
         progress(done, total.max(done));
@@ -687,6 +730,52 @@ mod tests {
     /// Hostile text in every field of the search form: a message back in
     /// the form, or a search that ends; never a panic. A folder that is a
     /// device or isn't there is refused.
+    fn junction(link: &Path, target: &Path) {
+        let ok = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).stdout(std::process::Stdio::null()).status().unwrap().success();
+        assert!(ok, "mklink /J");
+    }
+
+    /// Copying out of the results: a large file can be cancelled inside it
+    /// and isn't left half copied; a junction to a folder elsewhere is
+    /// copied as that folder, one back into the tree is an error.
+    #[test]
+    fn copy_cancel_and_links() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("big.bin"), vec![7u8; 5 << 20]).unwrap();
+        fs::write(src.join("sub").join("a.txt"), "a").unwrap();
+        // cancelled after the second megabyte
+        let mut calls = 0;
+        let to = t.path().join("big.bin");
+        let e = copy_file(&src.join("big.bin"), &to, &mut |_| {
+            calls += 1;
+            calls < 2
+        })
+        .unwrap_err();
+        assert_eq!((e.kind(), calls), (io::ErrorKind::Interrupted, 2));
+        assert!(!to.exists(), "no half copy left");
+        let mut bytes = 0;
+        copy_file(&src.join("big.bin"), &to, &mut |n| {
+            bytes += n;
+            true
+        })
+        .unwrap();
+        assert_eq!((bytes, fs::metadata(&to).unwrap().len()), (5 << 20, 5 << 20));
+        // a junction to a folder outside the tree: copied as the folder
+        let outside = t.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("o.txt"), "o").unwrap();
+        junction(&src.join("sub").join("there"), &outside);
+        copy_dir(&src, &t.path().join("out1"), &mut |_| true).unwrap();
+        assert_eq!(fs::read(t.path().join("out1").join("sub").join("there").join("o.txt")).unwrap(), b"o");
+        assert!(!fs::symlink_metadata(t.path().join("out1").join("sub").join("there")).unwrap().file_type().is_symlink());
+        // one back into the tree: never ends, so an error
+        junction(&src.join("sub").join("loop"), &src);
+        let e = copy_dir(&src, &t.path().join("out2"), &mut |_| true).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData, "{e}");
+    }
+
     #[test]
     fn hostile_search_form() {
         let t = tempfile::tempdir().unwrap();

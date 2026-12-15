@@ -2,6 +2,11 @@
 
 The plugin's own versions, apart from the program's. Releases are tagged `search-v<version>` in the RustySalamander repository.
 
+## 0.5.7-alpha (unreleased)
+
+- **Fixed:** copying a large file out of the results couldn't be cancelled until the whole file was copied; it is copied a megabyte at a time now, Cancel stops it inside the file, and the half-copied file is removed.
+- **Fixed:** a found folder with a link or junction to a folder inside it couldn't be copied (the link was copied as a file, which fails); it is copied as the folder it leads to (as Explorer does). A link leading back into the folder being copied is an error saying so, instead of copying without end.
+
 ## 0.5.6-alpha (2026-11-26)
 
 - **Thousands of results quickly:** the results are kept as each view shows them and found by name at once, no longer worked out again, and every one of them looked at on disk, for each listing and for each item chosen. Copying, deleting or opening many of them, and showing them in a panel, no longer takes seconds or minutes. Files deleted outside the program leave the results within a few seconds (more rarely on a slow drive); deleted from the results, at once. Many results with the same name are numbered in the flat list without starting from 2 for each of them.

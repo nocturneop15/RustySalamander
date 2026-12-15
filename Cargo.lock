@@ -3480,7 +3480,7 @@ dependencies = [
 
 [[package]]
 name = "sal-plugin-search"
-version = "0.5.6-alpha"
+version = "0.5.7-alpha"
 dependencies = [
  "regex",
  "sal-core",
