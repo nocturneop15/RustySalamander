@@ -7376,6 +7376,7 @@ impl App {
 impl App {
     /// One UI frame; separate from `update` so tests can drive it headlessly.
     pub fn frame(&mut self, ctx: &egui::Context) {
+        sal_ui::apply_text_gamma(ctx);
         let mut timing = crate::debuglog::Frame::start(ctx.cumulative_pass_nr());
         self.remember_dirs();
         // network folders read in the background (at start-up)

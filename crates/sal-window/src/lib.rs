@@ -168,6 +168,7 @@ impl Window {
             if closing || f10 || escape && !content.takes_escape() {
                 open = false;
             }
+            sal_ui::apply_text_gamma(ctx);
             if !content.show(ctx) {
                 open = false;
             }

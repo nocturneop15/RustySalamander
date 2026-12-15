@@ -15,3 +15,9 @@ opt-level = 3
 lto = "thin"
 # no symbol tables in the shipped exe and plugins (about 25 % smaller)
 strip = "symbols"
+
+# egui's text drawn with a coverage gamma the program chooses (the light
+# theme's letters without a halo): epaint 0.29.1 with one function changed,
+# see the end of third_party/epaint/src/image.rs
+[patch.crates-io]
+epaint = { path = "third_party/epaint" }

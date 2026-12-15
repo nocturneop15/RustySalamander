@@ -45,7 +45,8 @@ pub fn apply_animations(ctx: &egui::Context, on: bool) {
 
 /// The light theme in light grey rather than egui's near white: the
 /// window and panel backgrounds, text fields and buttons each a few shades
-/// darker, the text as it is. The dark theme stays egui's. Call it before
+/// darker, the text darker too (drawn sharper, see [`apply_text_gamma`],
+/// its letters are thinner). The dark theme stays egui's. Call it before
 /// [`apply_accent`] (it leaves the selection color alone).
 pub fn apply_light_grey(ctx: &egui::Context) {
     use egui::Color32;
@@ -63,10 +64,27 @@ pub fn apply_light_grey(ctx: &egui::Context) {
         // under the pointer (220); open menus and combo boxes (220)
         (w.noninteractive.bg_fill, w.noninteractive.weak_bg_fill) = (gray(234), gray(234));
         w.noninteractive.bg_stroke.color = gray(180);
+        // text (egui: 80, on buttons 60)
+        w.noninteractive.fg_stroke.color = gray(40);
+        w.inactive.fg_stroke.color = gray(30);
         (w.inactive.bg_fill, w.inactive.weak_bg_fill) = (gray(218), gray(218));
         (w.hovered.bg_fill, w.hovered.weak_bg_fill) = (gray(206), gray(206));
         (w.open.bg_fill, w.open.weak_bg_fill) = (gray(208), gray(208));
     });
+}
+
+/// Letters drawn for the theme in use: egui's coverage gamma (0.55, the
+/// faint edges stronger) for light text on a dark background, the coverage as
+/// it is (1.0) for dark text on a light one, which 0.55 surrounds with a
+/// blurred halo. Call it every frame: a change has the letters drawn again
+/// from the next frame on (epaint patched, see `third_party/epaint`).
+pub fn apply_text_gamma(ctx: &egui::Context) {
+    use egui::epaint::image::{coverage_gamma, set_coverage_gamma};
+    let gamma = if ctx.style().visuals.dark_mode { 0.55 } else { 1.0 };
+    if coverage_gamma() != gamma {
+        set_coverage_gamma(gamma);
+        ctx.request_repaint();
+    }
 }
 
 /// The accent colors of the light and the dark theme: the color of what is

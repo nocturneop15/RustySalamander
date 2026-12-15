@@ -6,6 +6,10 @@ RustySalamander is licensed under the GNU General Public License, version 2 or (
 
 RustySalamander is a file manager of its own, inspired by Altap Salamander, whose source is published as [Open Salamander](https://github.com/OpenSalamander/salamander) (GPL-2.0-or-later). Much of its behaviour (keyboard model, mask syntax, sort order, file operations) follows Salamander's, and a few parts are ports of Open Salamander's C++ code: from `masks.cpp`, the mask syntax, renaming by mask and preparing a quick search; from `sort.cpp`, comparing numbers in names by value (used where Windows doesn't sort the names). Open Salamander is the work of its authors; see the AUTHORS file in its repository.
 
+## epaint (patched)
+
+`third_party/epaint` is epaint 0.29.1, part of egui (Copyright (c) 2018-2021 Emil Ernerfeldt, MIT OR Apache-2.0), with two changes marked "RustySalamander": the gamma that turns a letter's coverage into its alpha can be set by the program (`set_coverage_gamma`, used by the light theme), and the font atlas is made again when it changes. The rest is unchanged; see <https://github.com/emilk/egui>.
+
 ## 7-Zip (the 7-Zip plugin)
 
 The 7-Zip plugin (`plugins\7zip`) uses `7z.dll`, built unmodified from the 7-Zip 26.05 source in `third_party/7zip-26.05`.
