@@ -282,6 +282,15 @@ fn appeared_if_exists(e: io::Error) -> io::Error {
 /// Internal outcome of a step: `Err(())` means cancelled.
 type Step = Result<bool, ()>;
 
+/// The copy `dst` gets the original's attributes (read-only); if it can't,
+/// the copy goes too, so that no copy is left that the operation reported
+/// as failed (and the next try doesn't meet it as a conflict).
+fn finish_copy(dst: &Path, md: &fs::Metadata) -> io::Result<()> {
+    fs::set_permissions(dst, md.permissions()).inspect_err(|_| {
+        let _ = fs::remove_file(dst);
+    })
+}
+
 impl Ctx<'_> {
     /// Tell the observer the progress (at most every 50 ms unless `force`);
     /// `Err` when it cancelled.
@@ -567,7 +576,7 @@ impl Ctx<'_> {
                 return Err(e);
             }
         };
-        fs::set_permissions(dst, md.permissions())?;
+        finish_copy(dst, md)?;
         Ok((total, sum))
     }
 
@@ -668,7 +677,7 @@ impl Ctx<'_> {
             let _ = fs::remove_file(dst);
             return Err(e);
         }
-        fs::set_permissions(dst, md.permissions())?;
+        finish_copy(dst, md)?;
         Ok((len, None))
     }
 
