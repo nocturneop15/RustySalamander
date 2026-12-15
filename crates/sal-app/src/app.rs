@@ -2951,7 +2951,7 @@ impl App {
     /// panel and the footer; and handle the clicks in them.
     fn panel_ui(&mut self, ui: &mut egui::Ui, idx: usize) {
         let active = self.active == idx;
-        let row_h = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
+        let row_h = row_height(ui);
         let mut clicked: Option<(usize, Modifiers, bool)> = None;
         // a row dragged: its items (or the selection it is in) start a drag
         let mut drag_from: Option<usize> = None;
@@ -6303,6 +6303,12 @@ fn changelog_file(update: &crate::update::Update, text: &str) -> Result<PathBuf,
     let file = dir.join(format!("{safe}.md"));
     std::fs::write(&file, format!("{title}\n\n{text}\n")).map_err(|e| format!("{}: {e}", display_path(&file)))?;
     Ok(file)
+}
+
+/// The height of a row in a file panel, and in lists drawn like one
+/// (Settings → Plugins).
+pub(crate) fn row_height(ui: &egui::Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body) + 6.0
 }
 
 /// A progress bar with square corners.

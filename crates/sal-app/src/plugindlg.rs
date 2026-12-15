@@ -21,7 +21,7 @@ use crate::plugins::list::{self, Catalog, CatalogJob, Installed, ManifestJob, Or
 use crate::update::{self, Install, Progress, Target, Update};
 
 /// The width of the list on the left.
-const LIST_WIDTH: f32 = 400.0;
+const LIST_WIDTH: f32 = 360.0;
 
 /// A plugin's settings, as the program knows them (for the right side).
 pub struct Details {
@@ -188,28 +188,61 @@ impl PluginDialog {
     /// The list, what is being read, and Add repository / Refresh.
     fn show_list(&mut self, ui: &mut Ui, cfg: &mut Config, env: &Env, rows: &[Row]) {
         let list_h = (env.height - 120.0).max(160.0);
-        egui::ScrollArea::vertical().id_salt("plugin_list").max_height(list_h).auto_shrink([false, true]).show(ui, |ui| {
-            layout::table_grid("plugin_list_grid").striped(true).num_columns(4).show(ui, |ui| {
-                for head in [tr("Name"), tr("Source"), tr("Installed"), tr("Active")] {
-                    ui.label(RichText::new(head).small().weak());
-                }
-                ui.end_row();
-                for r in rows {
-                    let selected = self.selected.as_deref() == Some(r.key.as_str());
-                    let mut click = ui.selectable_label(selected, r.name.as_str()).clicked();
-                    let (source, installed, active) = columns(r);
-                    for text in [source, installed, active] {
-                        click |= ui.add(egui::Label::new(text).sense(egui::Sense::click()).selectable(false)).clicked();
+        // drawn like a file panel: a header, striped rows, the selected one
+        // highlighted across the whole row, which a click anywhere selects
+        let row_h = crate::app::row_height(ui);
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let width_of = |texts: &[&str]| texts.iter().map(|t| ui.fonts(|f| f.layout_no_wrap(t.to_string(), font.clone(), egui::Color32::WHITE).size().x)).fold(0.0, f32::max).ceil() + 2.0;
+        let widths = [
+            width_of(&[tr("Source"), tr("Official"), tr("Custom")]),
+            width_of(&[tr("Installed"), tr("yes"), tr("no"), tr("until restart")]),
+            width_of(&[tr("Active"), tr("on"), tr("off"), tr("error")]),
+        ];
+        let mut picked = None;
+        ui.push_id("plugin_list", |ui| {
+            egui_extras::TableBuilder::new(ui)
+                .striped(true)
+                .resizable(false)
+                .auto_shrink([false, true])
+                .sense(egui::Sense::click())
+                .max_scroll_height(list_h)
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .column(egui_extras::Column::remainder().clip(true))
+                .column(egui_extras::Column::exact(widths[0]))
+                .column(egui_extras::Column::exact(widths[1]))
+                .column(egui_extras::Column::exact(widths[2]))
+                .header(row_h, |mut h| {
+                    for title in [tr("Name"), tr("Source"), tr("Installed"), tr("Active")] {
+                        h.col(|ui| {
+                            ui.add(egui::Label::new(RichText::new(title).strong()).selectable(false));
+                        });
                     }
-                    if click {
-                        self.selected = Some(r.key.clone());
-                        self.confirm_install = None;
-                        self.confirm_uninstall = None;
-                    }
-                    ui.end_row();
-                }
-            });
+                })
+                .body(|body| {
+                    body.rows(row_h, rows.len(), |mut row| {
+                        let r = &rows[row.index()];
+                        let selected = self.selected.as_deref() == Some(r.key.as_str());
+                        row.set_selected(selected);
+                        let (source, installed, active) = columns(r);
+                        for text in [r.name.as_str(), source, installed, active] {
+                            row.col(|ui| {
+                                let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
+                                ui.add(egui::Label::new(RichText::new(text).color(color)).truncate().selectable(false));
+                            });
+                        }
+                        if row.response().clicked() {
+                            picked = Some(r.key.clone());
+                        }
+                    });
+                });
         });
+        if let Some(key) = picked {
+            if self.selected.as_ref() != Some(&key) {
+                self.confirm_install = None;
+                self.confirm_uninstall = None;
+            }
+            self.selected = Some(key);
+        }
         ui.add_space(layout::GAP_SMALL);
         match (&self.reading, self.catalog.as_ref().and_then(|c| c.official.as_ref())) {
             (Some(_), _) => {
@@ -691,45 +724,52 @@ fn settings(ui: &mut Ui, d: &Details, env: &Env, acts: &mut Vec<Act>) {
         return;
     }
     ui.add_space(layout::GAP);
-    ui.label(RichText::new(tr("Shortcuts")).strong());
-    let warn = ui.visuals().error_fg_color;
-    layout::table_grid(("plugin_keys", d.id.as_str())).striped(true).num_columns(2).show(ui, |ui| {
-        ui.label(RichText::new(tr("Command")).small().weak());
-        ui.label(RichText::new(tr("Shortcuts (click to remove)")).small().weak());
-        ui.end_row();
-        for row in &d.keys {
-            ui.label(row.label.as_str());
-            ui.horizontal_wrapped(|ui| {
-                for (b, others) in &row.keys {
-                    let mut text = RichText::new(format!("{b} ×")).monospace();
-                    let tip = if others.is_empty() {
-                        tr("Click to remove").to_owned()
-                    } else {
-                        text = text.color(warn);
-                        format!(
-                            "{}\n{}\n{}",
-                            trf("Also bound to: {list}", &[("list", &others.join(", "))]),
-                            tr("The program's shortcuts win over a plugin's; of two plugins, the one listed first wins."),
-                            tr("Click to remove")
-                        )
-                    };
-                    if ui.add(egui::Button::new(text).small()).on_hover_text(tip).clicked() {
-                        acts.push(Act::KeyRemove(d.id.clone(), row.command.clone(), b.clone()));
-                    }
-                }
-                if row.keys.is_empty() {
-                    ui.weak(tr("none"));
-                }
-                if env.recording.as_ref().is_some_and(|(p, c)| *p == d.id && *c == row.command) {
-                    ui.label(RichText::new(tr("press keys… (Esc cancels)")).italics());
-                } else if ui.small_button(tr("+ Add…")).on_hover_text(tr("Record a custom shortcut")).clicked() {
-                    acts.push(Act::KeyRecord(d.id.clone(), row.command.clone()));
-                }
-            });
+    // as a section of Settings → Keyboard shortcuts
+    layout::group_frame(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(tr("Shortcuts")).size(ui.text_style_height(&egui::TextStyle::Body) * 1.15).strong());
+        ui.label(RichText::new(tr("Keys for this plugin's commands. The program's shortcuts win over a plugin's; of two plugins, the one listed first wins.")).small().weak());
+        ui.separator();
+        let warn = ui.visuals().error_fg_color;
+        layout::table_grid(("plugin_keys", d.id.as_str())).striped(true).num_columns(2).min_col_width(200.0).show(ui, |ui| {
+            ui.label(RichText::new(tr("Command")).small().weak());
+            ui.label(RichText::new(tr("Shortcuts (click to remove)")).small().weak());
             ui.end_row();
-        }
+            for row in &d.keys {
+                ui.label(row.label.as_str());
+                ui.horizontal(|ui| {
+                    for (b, others) in &row.keys {
+                        let mut text = RichText::new(format!("{b} ×")).monospace();
+                        let tip = if others.is_empty() {
+                            tr("Click to remove").to_owned()
+                        } else {
+                            text = text.color(warn);
+                            format!(
+                                "{}\n{}\n{}",
+                                trf("Also bound to: {list}", &[("list", &others.join(", "))]),
+                                tr("The program's shortcuts win over a plugin's; of two plugins, the one listed first wins."),
+                                tr("Click to remove")
+                            )
+                        };
+                        if ui.add(egui::Button::new(text).small()).on_hover_text(tip).clicked() {
+                            acts.push(Act::KeyRemove(d.id.clone(), row.command.clone(), b.clone()));
+                        }
+                    }
+                    if row.keys.is_empty() {
+                        ui.weak(tr("none"));
+                    }
+                    if env.recording.as_ref().is_some_and(|(p, c)| *p == d.id && *c == row.command) {
+                        ui.label(RichText::new(tr("press keys… (Esc cancels)")).italics());
+                    } else if ui.small_button(tr("+ Add…")).on_hover_text(tr("Record a custom shortcut")).clicked() {
+                        acts.push(Act::KeyRecord(d.id.clone(), row.command.clone()));
+                    }
+                });
+                ui.end_row();
+            }
+        });
     });
-    if ui.add_enabled(!d.keys_default, egui::Button::new(tr("Reset this plugin's shortcuts")).small()).clicked() {
+    ui.add_space(layout::GAP);
+    if ui.add_enabled(!d.keys_default, egui::Button::new(tr("Reset this plugin's shortcuts"))).clicked() {
         acts.push(Act::KeyReset(d.id.clone()));
     }
 }
