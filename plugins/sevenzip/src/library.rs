@@ -845,7 +845,9 @@ impl Library {
         let count: GetNumberOfFormatsFn = unsafe { std::mem::transmute(n) };
         let prop: GetHandlerProperty2Fn = unsafe { std::mem::transmute(h) };
         let mut num = 0u32;
-        unsafe { count(&mut num) };
+        if unsafe { count(&mut num) } != S_OK {
+            return Err(error(format!("{} can't say which formats it reads", path.display())));
+        }
         let mut formats = Vec::new();
         for i in 0..num {
             let get = |id: u32| {
@@ -873,7 +875,9 @@ impl Library {
     fn create<V>(&self, format: usize, iid: &Guid) -> Option<ComPtr<V>> {
         let mut out = ptr::null_mut();
         let hr = unsafe { (self.create_object)(&self.formats[format].class_id, iid, &mut out) };
-        (hr == S_OK && !out.is_null()).then_some(ComPtr { p: out as *mut *const V })
+        let made = (!out.is_null()).then_some(ComPtr { p: out as *mut *const V });
+        // an object made despite the failure is released (dropped) here
+        made.filter(|_| hr == S_OK)
     }
 
     /// Formats to try for a file: those claiming its extension first, then
@@ -985,13 +989,17 @@ impl OpenArchive {
         v
     }
 
-    /// Everything stored in the archive.
-    pub fn items(&self) -> Vec<RawItem> {
+    /// Everything stored in the archive; an error when 7-Zip can't say how
+    /// many items there are (a damaged archive is not an empty one).
+    pub fn items(&self) -> io::Result<Vec<RawItem>> {
         let mut n = 0u32;
-        unsafe { (self.arc.vtbl().get_number_of_items)(self.arc.raw(), &mut n) };
+        let hr = unsafe { (self.arc.vtbl().get_number_of_items)(self.arc.raw(), &mut n) };
+        if hr != S_OK {
+            return Err(error(format!("{}: 7-Zip can't read the list of its items (0x{hr:08X})", self.path.display())));
+        }
         // single-file formats (gz, xz) store no name: the archive's name without its extension
         let stem = self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        (0..n)
+        Ok((0..n)
             .map(|i| {
                 let path = self.prop(i, KPID_PATH).as_string().unwrap_or_default().replace('/', "\\");
                 let path = path.trim_matches('\\').to_owned();
@@ -1004,7 +1012,7 @@ impl OpenArchive {
                     attrib: self.prop(i, KPID_ATTRIB).as_u64().unwrap_or(0) as u32,
                 }
             })
-            .collect()
+            .collect())
     }
 
     /// Extract the items `indices`; `target` says where each goes (path,

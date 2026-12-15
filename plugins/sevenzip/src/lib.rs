@@ -71,9 +71,9 @@ fn safe_inner(path: &str) -> String {
 
 impl SevenZip {
     /// The items of an open archive.
-    fn index_of(open: &OpenArchive) -> Index {
+    fn index_of(open: &OpenArchive) -> io::Result<Index> {
         let items = open
-            .items()
+            .items()?
             .into_iter()
             .map(|r| Item {
                 path: safe_inner(&r.path),
@@ -84,7 +84,7 @@ impl SevenZip {
                 index: Some(r.index),
             })
             .collect();
-        Index { items, complete: true }
+        Ok(Index { items, complete: true })
     }
 
     /// Write the archive again with `plan` deciding its items. A new archive
@@ -103,7 +103,7 @@ impl SevenZip {
         let temp = archive.with_file_name(format!(".{name}.{}-{}.new", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let result = if archive.exists() {
             let open = self.lib.open(archive)?;
-            let items = plan(&Self::index_of(&open))?;
+            let items = plan(&Self::index_of(&open)?)?;
             let r = self.lib.write(Some(&open), open.format, &temp, &items, progress);
             drop(open);
             r
@@ -166,12 +166,12 @@ impl FolderPlugin for SevenZip {
     }
 
     fn list(&self, archive: &Path, _folder: &str) -> io::Result<Index> {
-        Ok(Self::index_of(&self.lib.open(archive)?))
+        Self::index_of(&self.lib.open(archive)?)
     }
 
     fn extract(&self, archive: &Path, items: &[String], out: &Path, progress: &mut Progress) -> io::Result<()> {
         let open = self.lib.open(archive)?;
-        let index = Self::index_of(&open);
+        let index = Self::index_of(&open)?;
         let chosen: BTreeMap<u32, &Item> = index.items.iter().filter(|it| items.iter().any(|w| under(&it.path, w))).filter_map(|it| it.index.map(|i| (i, it))).collect();
         let target = |i: u32| chosen.get(&i).map(|it| (out.join(&it.path), it.dir));
         let times = |i: u32| chosen.get(&i).and_then(|it| it.modified);
@@ -189,7 +189,7 @@ impl FolderPlugin for SevenZip {
 
     fn stream(&self, archive: &Path, items: &[String], sink: &mut dyn Sink) -> io::Result<()> {
         let open = self.lib.open(archive)?;
-        let index = Self::index_of(&open);
+        let index = Self::index_of(&open)?;
         // the files asked for (folders with what they hold), by archive index
         let chosen: BTreeMap<u32, &Item> = index.items.iter().filter(|it| !it.dir && items.iter().any(|w| under(&it.path, w))).filter_map(|it| it.index.map(|i| (i, it))).collect();
         let name = |i: u32| chosen.get(&i).map(|it| (it.path.clone(), it.size));
