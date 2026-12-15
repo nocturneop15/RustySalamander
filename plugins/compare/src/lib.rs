@@ -61,6 +61,9 @@ pub struct Compare {
     last: Mutex<Values>,
     /// The choices remembered for new windows (line numbers, spaces).
     settings: sal_plugin_api::settings::Settings,
+    /// Cancel of the comparison the command is making now (Cancel in the
+    /// status bar).
+    making: AtomicBool,
 }
 
 export_plugin!(Compare);
@@ -79,6 +82,7 @@ impl Plugin for Compare {
             windows: sal_window::Windows::new(sal_ui::icon::program, [1100.0, 700.0]),
             last: Mutex::new(Values::new()),
             settings: sal_plugin_api::settings::Settings::load(dir),
+            making: AtomicBool::new(false),
         })
     }
 }
@@ -161,8 +165,9 @@ impl Compare {
 
     /// Compare two folders into a new pair of connections.
     fn compare_folders(&self, left: PathBuf, right: PathBuf, by: By) -> io::Result<Reply> {
+        self.making.store(false, Ordering::Relaxed);
+        let comparison = Comparison::new(&left, &right, by, &self.making)?;
         let stop = AtomicBool::new(false);
-        let comparison = Comparison::new(&left, &right, by, &stop)?;
         let id = self.next.fetch_add(1, Ordering::Relaxed).to_string();
         let job = Arc::new(Job { comparison: Mutex::new(comparison), running: AtomicBool::new(false), stop, views: AtomicU32::new(2), at: Mutex::new(String::new()) });
         self.jobs.lock().unwrap().insert(id.clone(), job);
@@ -181,6 +186,9 @@ impl Compare {
         job.running.store(true, Ordering::Relaxed);
         let r = job.comparison.lock().unwrap().refresh("", &job.stop);
         job.running.store(false, Ordering::Relaxed);
+        // cancelled: the next look at a folder isn't (a closed comparison
+        // is gone from the list, nothing asks it again)
+        job.stop.store(false, Ordering::Relaxed);
         r
     }
 
@@ -393,6 +401,16 @@ impl FolderPlugin for Compare {
         }
     }
 
+    /// Cancel: the comparison being made (the empty root), or one being
+    /// made again (a connection's root).
+    fn stop(&self, root: &Path) {
+        if root.as_os_str().is_empty() {
+            self.making.store(true, Ordering::Relaxed);
+        } else if let Ok((job, _, _)) = self.job(root) {
+            job.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn activity(&self, root: &Path) -> Activity {
         match self.job(root) {
             Ok((job, _, _)) if job.running.load(Ordering::Relaxed) => Activity { running: true, text: tr("Comparing…") },
@@ -525,6 +543,10 @@ mod tests {
         assert!(p.extract(&lr, &["b.txt".into()], &tmp, &mut |_, _| true).is_err(), "only on the other side");
         // refresh notices changes made elsewhere
         fs::write(l.join("c.txt"), "c").unwrap();
+        // Cancel in the status bar stops it; the next one runs
+        p.stop(&lr);
+        let e = p.run("refresh", &values(&[("results", &sal_plugin_api::ui::path_value(&lr))])).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::Interrupted);
         p.run("refresh", &values(&[("results", &sal_plugin_api::ui::path_value(&lr))])).unwrap();
         assert_eq!(names(&rr), ["a.txt", "b.txt", "c.txt"]);
         // a folder only one side has can't be gone into; one both have is

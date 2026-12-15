@@ -190,6 +190,9 @@ impl Comparison {
 
     /// Compare the item `inner`, whose sides are `l` and `r`.
     fn compare_item(&mut self, inner: &str, name: String, l: Option<Side>, r: Option<Side>, stop: &AtomicBool) -> io::Result<Node> {
+        if stop.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         let state = match (&l, &r) {
             // links: the same when they point to the same place
             (Some(a), Some(b)) if a.link.is_some() || b.link.is_some() => {
@@ -216,7 +219,7 @@ impl Comparison {
                 }
                 State::Different
             }
-            (Some(a), Some(b)) => self.compare_files(inner, a, b)?,
+            (Some(a), Some(b)) => self.compare_files(inner, a, b, stop)?,
             (Some(a), None) => {
                 if a.dir {
                     self.one_side(inner, true, stop)?;
@@ -256,7 +259,9 @@ impl Comparison {
 
     /// How two files compare: by size and date, or by their bytes; the
     /// newer side when they differ and their times do.
-    fn compare_files(&self, inner: &str, a: &Side, b: &Side) -> io::Result<State> {
+    /// A file that can't be read (gone meanwhile, locked) is different:
+    /// the comparison goes on.
+    fn compare_files(&self, inner: &str, a: &Side, b: &Side, stop: &AtomicBool) -> io::Result<State> {
         let same_time = match (a.modified, b.modified) {
             (Some(x), Some(y)) => x.duration_since(y).or_else(|_| y.duration_since(x)).map_or(true, |d| d.as_secs() <= SAME_TIME_SECS),
             _ => true,
@@ -264,7 +269,11 @@ impl Comparison {
         let same = a.size == b.size
             && match self.by {
                 By::SizeDate => same_time,
-                By::Content => same_bytes(&self.path(true, inner), &self.path(false, inner))?,
+                By::Content => match same_bytes(&self.path(true, inner), &self.path(false, inner), stop) {
+                    Ok(same) => same,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
+                    Err(_) => return Ok(State::Different),
+                },
             };
         Ok(match (same, same_time) {
             (true, _) => State::Same,
@@ -286,14 +295,18 @@ fn side_of(p: &Path) -> Option<Side> {
     Some(Side { dir: md.is_dir(), size: if md.is_dir() { 0 } else { md.len() }, modified: md.modified().ok(), attrs: attributes(&md), link: None })
 }
 
-/// Whether two files hold the same bytes (read side by side, 1 MiB at a time).
-pub fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+/// Whether two files hold the same bytes (read side by side, 1 MiB at a
+/// time); `stop` ends it between two megabytes (`Interrupted`).
+pub fn same_bytes(a: &Path, b: &Path, stop: &AtomicBool) -> io::Result<bool> {
     let (mut fa, mut fb) = (fs::File::open(a)?, fs::File::open(b)?);
     if fa.metadata()?.len() != fb.metadata()?.len() {
         return Ok(false);
     }
     let (mut ba, mut bb) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
     loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         let n = read_full(&mut fa, &mut ba)?;
         let m = read_full(&mut fb, &mut bb)?;
         if n != m || ba[..n] != bb[..m] {
@@ -420,8 +433,10 @@ mod tests {
         let mut other = big.clone();
         other[2_500_000] ^= 1;
         fs::write(&c, &other).unwrap();
-        assert!(same_bytes(&a, &b).unwrap());
-        assert!(!same_bytes(&a, &c).unwrap(), "a byte past the first megabyte");
+        let go = AtomicBool::new(false);
+        assert!(same_bytes(&a, &b, &go).unwrap());
+        assert!(!same_bytes(&a, &c, &go).unwrap(), "a byte past the first megabyte");
+        assert_eq!(same_bytes(&a, &b, &AtomicBool::new(true)).unwrap_err().kind(), io::ErrorKind::Interrupted);
     }
 
     /// A folder one side can't list isn't the same; links are compared by
@@ -461,5 +476,23 @@ mod tests {
         assert_eq!(c.nodes["odkaz"].state, State::Different, "different targets");
         assert_eq!(c.nodes["smyčka"].state, State::Same, "the same target, not followed");
         assert!(!c.nodes["odkaz"].dir() && !c.nodes.keys().any(|k| k.starts_with("smyčka\\")));
+    }
+
+    /// A file gone during a comparison by content makes it different; the
+    /// comparison goes on.
+    #[test]
+    fn a_file_gone_meanwhile() {
+        let t = tempfile::tempdir().unwrap();
+        let (l, r) = (t.path().join("l"), t.path().join("r"));
+        for d in [&l, &r] {
+            fs::create_dir_all(d).unwrap();
+            fs::write(d.join("a.txt"), "same").unwrap();
+        }
+        let c = Comparison { left: l.clone(), right: r.clone(), by: By::Content, nodes: BTreeMap::new() };
+        let (a, b) = (side_of(&l.join("a.txt")).unwrap(), side_of(&r.join("a.txt")).unwrap());
+        fs::remove_file(r.join("a.txt")).unwrap();
+        assert_eq!(c.compare_files("a.txt", &a, &b, &AtomicBool::new(false)).unwrap(), State::Different);
+        fs::write(r.join("a.txt"), "same").unwrap();
+        assert_eq!(c.compare_files("a.txt", &a, &b, &AtomicBool::new(true)).unwrap_err().kind(), io::ErrorKind::Interrupted);
     }
 }
