@@ -940,6 +940,7 @@ impl App {
             apply_theme(ctx, cfg.theme);
             sal_ui::apply_scrollbars(ctx, cfg.always_show_scrollbars);
             apply_animations(ctx, cfg.animations);
+            sal_ui::apply_light_grey(ctx);
             sal_ui::apply_accent(ctx, cfg.accent_light, cfg.accent_dark);
         });
         let mut plugins = time("startup: plugins", || Plugins::load(&cfg.disabled_plugins, &cfg.uninstall_plugins));
@@ -6089,7 +6090,7 @@ fn accent_choice(ui: &mut egui::Ui, label: &str, theme: egui::Theme, slot: &mut 
         let text = if slot.is_some() { sal_ui::readable_on(fill) } else { theme.default_visuals().selection.stroke.color };
         let h = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
         let (r, _) = ui.allocate_exact_size(egui::vec2(110.0, h), egui::Sense::hover());
-        ui.painter().rect_filled(r, 0.0, theme.default_visuals().panel_fill);
+        ui.painter().rect_filled(r, 0.0, ui.ctx().style_of(theme).visuals.panel_fill);
         ui.painter().rect_filled(r.shrink(2.0), 0.0, fill);
         ui.painter().text(r.left_center() + egui::vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, tr("Selected"), egui::TextStyle::Body.resolve(ui.style()), text);
     });
@@ -11626,6 +11627,16 @@ mod tests {
         ui.ctx.set_theme(egui::Theme::Light);
         ui.frames(1);
         assert_eq!(ui.ctx.style().visuals.selection.bg_fill, Color32::from_rgb(40, 90, 200), "the light theme's");
+        // in light grey, not egui's near white
+        assert_eq!(ui.ctx.style().visuals.panel_fill, Color32::from_gray(234));
+        ui.app.dialog = Dialog::Settings { tab: SettingsTab::General, recording: None };
+        ui.frames(10);
+        if let Some(dir) = std::env::var_os("SNAPSHOT_DIR").map(PathBuf::from) {
+            let bg = ui.ctx.style().visuals.panel_fill;
+            let out = ui.last.take().unwrap();
+            ui.snap.render(&ui.ctx, out, bg, &dir.join("light_theme.png"));
+        }
+        ui.app.dialog = Dialog::None;
         sal_ui::apply_accent(&ui.ctx, None, None);
     }
 

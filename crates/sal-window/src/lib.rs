@@ -225,6 +225,8 @@ impl Look {
         sal_ui::layout::apply(ctx);
         // programs before 0.5.9 send one color for both themes
         let one = |k: &str| if options.contains_key(k) { sal_ui::parse_accent(&get(k)) } else { sal_ui::parse_accent(&get("accent")) };
+        // the program's light grey
+        sal_ui::apply_light_grey(ctx);
         sal_ui::apply_accent(ctx, one("accent_light"), one("accent_dark"));
     }
 

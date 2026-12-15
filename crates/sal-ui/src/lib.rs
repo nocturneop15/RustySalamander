@@ -43,6 +43,32 @@ pub fn apply_animations(ctx: &egui::Context, on: bool) {
     });
 }
 
+/// The light theme in light grey rather than egui's near white: the
+/// window and panel backgrounds, text fields and buttons each a few shades
+/// darker, the text as it is. The dark theme stays egui's. Call it before
+/// [`apply_accent`] (it leaves the selection color alone).
+pub fn apply_light_grey(ctx: &egui::Context) {
+    use egui::Color32;
+    let gray = Color32::from_gray;
+    ctx.style_mut_of(egui::Theme::Light, |s| {
+        let v = &mut s.visuals;
+        // egui: 248 for windows and panels, 255 for text fields
+        v.panel_fill = gray(234);
+        v.window_fill = gray(234);
+        v.extreme_bg_color = gray(246);
+        v.code_bg_color = gray(220);
+        v.window_stroke.color = gray(176);
+        let w = &mut v.widgets;
+        // labels and separators on the background; buttons (egui: 230);
+        // under the pointer (220); open menus and combo boxes (220)
+        (w.noninteractive.bg_fill, w.noninteractive.weak_bg_fill) = (gray(234), gray(234));
+        w.noninteractive.bg_stroke.color = gray(180);
+        (w.inactive.bg_fill, w.inactive.weak_bg_fill) = (gray(218), gray(218));
+        (w.hovered.bg_fill, w.hovered.weak_bg_fill) = (gray(206), gray(206));
+        (w.open.bg_fill, w.open.weak_bg_fill) = (gray(208), gray(208));
+    });
+}
+
 /// The accent colors of the light and the dark theme: the color of what is
 /// selected or active (the cursor row, the active path bar, selected tabs
 /// and buttons, text selections), with readable text on it. `None` gives
