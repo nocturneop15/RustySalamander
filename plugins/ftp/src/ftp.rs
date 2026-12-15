@@ -95,7 +95,7 @@ pub struct Settings {
 }
 
 /// One signed-in control connection.
-struct Conn {
+pub(crate) struct Conn {
     s: RustlsFtpStream,
     /// The server lists with MLSD (exact times and sizes).
     mlsd: bool,
@@ -392,9 +392,10 @@ impl Ftp {
 
     /// Run `op` on a free connection: an idle one (checked when idle for a
     /// while), a new one while there are fewer than [`MAX_CONNECTIONS`], or
-    /// the next one freed.
-    fn with<T>(&self, op: impl FnOnce(&mut Conn) -> io::Result<T>) -> io::Result<T> {
-        let mut c = loop {
+    /// the next one freed. The connection comes back whatever happens in
+    /// `op` ([`Lent`]).
+    pub(crate) fn with<T>(&self, op: impl FnOnce(&mut Conn) -> io::Result<T>) -> io::Result<T> {
+        let c = loop {
             let mut g = self.idle.lock().unwrap();
             if let Some(mut c) = g.0.pop() {
                 drop(g);
@@ -422,17 +423,33 @@ impl Ftp {
             }
             drop(self.freed.wait(g).unwrap());
         };
-        let r = op(&mut c);
+        let mut lent = Lent { pool: self, conn: Some(c) };
+        let c = lent.conn.as_mut().expect("lent");
+        let r = op(c);
         c.used = Instant::now();
-        let mut g = self.idle.lock().unwrap();
-        if c.broken {
-            g.1 -= 1;
-        } else {
-            g.0.push(c);
+        r
+    }
+}
+
+/// A connection out of the pool: back in it when this goes, also when the
+/// operation panicked (a bug, a server's answer a library chokes on). One
+/// broken, or left in an unknown state by a panic, is closed and its place
+/// freed; otherwise each panic would keep a place forever, and after
+/// [`MAX_CONNECTIONS`] of them every operation would wait without end.
+struct Lent<'a> {
+    pool: &'a Ftp,
+    conn: Option<Conn>,
+}
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        let mut g = self.pool.idle.lock().unwrap_or_else(|e| e.into_inner());
+        match self.conn.take() {
+            Some(c) if !c.broken && !std::thread::panicking() => g.0.push(c),
+            _ => g.1 -= 1,
         }
         drop(g);
-        self.freed.notify_one();
-        r
+        self.pool.freed.notify_one();
     }
 }
 

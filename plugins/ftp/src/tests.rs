@@ -776,6 +776,27 @@ fn a_session_with_a_plain_ftp_server() {
     assert_eq!(p.list(&m.root(), "home").unwrap().items.len(), 3);
 }
 
+/// An operation that panics gives its connection's place back: more panics
+/// than there are connections don't leave the next operation waiting.
+#[test]
+fn a_panic_frees_its_connection() {
+    let t = tempfile::tempdir().unwrap();
+    fill(&t.path().join("srv").join("home"));
+    let port = FtpServer::new(t.path().join("srv"), false, None).start();
+    let set = crate::ftp::Settings { target: Target { host: "127.0.0.1".into(), port, user: USER.into() }, password: PASSWORD.into(), tls: None, transfer: Transfer::Auto };
+    let Ok(ftp) = crate::ftp::Ftp::open(set, None) else { panic!("not connected") };
+    for _ in 0..crate::ftp::MAX_CONNECTIONS + 2 {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ftp.with(|_| -> io::Result<()> { panic!("a bug") })));
+        assert!(r.is_err());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        s.spawn(|| tx.send(ftp.list("/home").map(|l| l.len())).unwrap());
+        let got = rx.recv_timeout(Duration::from_secs(20)).expect("the listing waited for a place");
+        assert_eq!(got.unwrap(), 3);
+    });
+}
+
 /// The ways of opening data connections: found automatically and kept,
 /// or as the user chose.
 #[test]
