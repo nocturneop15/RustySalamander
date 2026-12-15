@@ -166,7 +166,11 @@ impl PluginDialog {
                 ui.set_width(LIST_WIDTH);
                 self.show_list(ui, cfg, env, &rows);
             });
-            ui.separator();
+            // a line as tall as the list: a separator would take all the
+            // height there is, and the dialog window, sized to its content,
+            // would grow with it frame after frame
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(layout::GAP, env.height), egui::Sense::hover());
+            ui.painter().vline(rect.center().x, rect.y_range(), ui.visuals().widgets.noninteractive.bg_stroke);
             ui.vertical(|ui| {
                 egui::ScrollArea::vertical().id_salt("plugin_details").max_height(env.height).auto_shrink([false, true]).show(ui, |ui| {
                     match rows.iter().find(|r| Some(&r.key) == self.selected.as_ref()) {
