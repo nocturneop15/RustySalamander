@@ -486,10 +486,39 @@ impl Config {
     /// The saved settings (see [`config_path`]), or the defaults. A
     /// portable program never reads settings from `%APPDATA%`.
     pub fn load() -> Config {
-        let text = fs::read_to_string(config_path()).unwrap_or_default();
-        let mut c = Config::parse(&text);
+        Config::load_checked().0
+    }
+
+    /// [`Config::load`], and where the damaged settings file was kept when
+    /// it couldn't be read whole (see [`Config::load_from`]).
+    pub fn load_checked() -> (Config, Option<PathBuf>) {
+        Config::load_from(&config_path())
+    }
+
+    /// The settings in the file `p`. A file that isn't valid (a value of the
+    /// wrong kind, a cut-short line) gives what can still be read of it, the
+    /// rest at the defaults ([`salvage`]); the damaged file is kept beside as
+    /// `<p>.damaged` and what was read saved in its place, so it isn't lost
+    /// and isn't read wrong again. Returns where the damaged file was kept.
+    pub fn load_from(p: &Path) -> (Config, Option<PathBuf>) {
+        let text = fs::read_to_string(p).unwrap_or_default();
+        let (mut c, damaged) = if text.trim().is_empty() || toml::from_str::<Config>(&text).is_ok() {
+            (Config::parse(&text), None)
+        } else {
+            let c = salvage(&text);
+            // not when another copy of the program has saved meanwhile
+            let kept = locked(p, || {
+                if fs::read_to_string(p)? != text {
+                    return Ok(None);
+                }
+                keep_damaged(p)?;
+                replace(p, &toml::to_string_pretty(&c).map_err(io::Error::other)?)?;
+                Ok(Some(damaged_name(p)))
+            });
+            (c, kept.ok().flatten())
+        };
         c.hot_paths.resize(10, String::new());
-        c
+        (c, damaged)
     }
 
     /// Settings from TOML text; what older versions saved is carried over.
@@ -630,11 +659,50 @@ pub fn locked<R>(p: &Path, f: impl FnOnce() -> io::Result<R>) -> io::Result<R> {
 /// `<p>.damaged` (replacing an older one), before a new one is written in
 /// its place: nothing in it is lost.
 fn keep_damaged(p: &Path) -> io::Result<()> {
-    let mut name = p.file_name().unwrap_or_default().to_owned();
-    name.push(".damaged");
-    let kept = p.with_file_name(name);
+    let kept = damaged_name(p);
     let _ = fs::remove_file(&kept);
     fs::rename(p, kept)
+}
+
+/// Where [`keep_damaged`] keeps the file `p`: `<p>.damaged`.
+fn damaged_name(p: &Path) -> PathBuf {
+    let mut name = p.file_name().unwrap_or_default().to_owned();
+    name.push(".damaged");
+    p.with_file_name(name)
+}
+
+/// What can be read of settings text that isn't valid as a whole: each
+/// setting that is valid kept, and in a group (a panel, the shortcuts) each
+/// of its values that is; the others at their defaults. Text that isn't
+/// TOML at all gives the defaults.
+fn salvage(text: &str) -> Config {
+    let Ok(toml::Value::Table(disk)) = toml::from_str::<toml::Value>(text) else { return Config::default() };
+    let fits = |v: &toml::Value| v.clone().try_into::<Config>().is_ok();
+    let Ok(mut root) = toml::Value::try_from(Config::default()) else { return Config::default() };
+    for (k, v) in disk {
+        let mut trial = root.clone();
+        if let Some(t) = trial.as_table_mut() {
+            t.insert(k.clone(), v.clone());
+        }
+        if fits(&trial) {
+            root = trial;
+            continue;
+        }
+        let toml::Value::Table(inner) = v else { continue };
+        for (ik, iv) in inner {
+            let mut trial = root.clone();
+            match trial.get_mut(&k).and_then(toml::Value::as_table_mut) {
+                Some(t) => {
+                    t.insert(ik, iv);
+                }
+                None => continue,
+            }
+            if fits(&trial) {
+                root = trial;
+            }
+        }
+    }
+    root.try_into().unwrap_or_default()
 }
 
 /// Write `text` as the file `p`, whole or not at all: written beside it
@@ -664,6 +732,43 @@ pub fn write_durable(p: &Path, data: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A settings file with a wrong value: the other settings are kept,
+    /// the file is kept beside as .damaged, and what was read is saved.
+    #[test]
+    fn damaged_settings_keep_what_can_be_read() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("config.toml");
+        let mut good = Config::default();
+        good.show_hidden = !good.show_hidden;
+        good.font_size = 17.0;
+        good.left.path = "C:\\Data".into();
+        good.right.path = "D:\\Other".into();
+        let text = toml::to_string_pretty(&good).unwrap();
+        // a setting of the wrong kind, and one inside the left panel's group
+        let bad = text.replace(&format!("confirm_delete = {}", good.confirm_delete), "confirm_delete = \"yes\"").replacen("path = ", "path = 12 #", 1);
+        assert_ne!(bad, text);
+        assert!(toml::from_str::<Config>(&bad).is_err());
+        fs::write(&p, &bad).unwrap();
+        let (c, kept) = Config::load_from(&p);
+        assert_eq!(kept.as_deref(), Some(t.path().join("config.toml.damaged").as_path()));
+        assert_eq!(fs::read_to_string(t.path().join("config.toml.damaged")).unwrap(), bad, "kept as it was");
+        assert_eq!((c.show_hidden, c.font_size), (good.show_hidden, 17.0), "the rest is kept");
+        assert_eq!(c.confirm_delete, Config::default().confirm_delete, "the wrong one is the default");
+        assert_eq!(c.right.path, "D:\\Other");
+        assert_eq!(c.left.path, "", "the wrong value only, not its panel's group");
+        assert_eq!(c.left.sort, good.left.sort);
+        // what was read is the file now: read the same next time, no notice
+        let (again, kept) = Config::load_from(&p);
+        assert_eq!((again, kept), (c, None));
+        // not TOML at all: the defaults, the file kept
+        fs::write(&p, "[[[ not settings").unwrap();
+        let (c, kept) = Config::load_from(&p);
+        assert!(kept.is_some());
+        assert_eq!(c.font_size, Config { hot_paths: vec![String::new(); 10], ..Config::default() }.font_size);
+        // no file: the defaults, nothing said
+        assert_eq!(Config::load_from(&t.path().join("none.toml")).1, None);
+    }
 
     /// Two copies of the program, each saving what it changed: what the
     /// other saved meanwhile is kept, also inside a table (a panel), and

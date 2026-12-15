@@ -12,6 +12,8 @@
 
 - **Fixed:** an update installed **in a new folder** that stopped while copying the settings (the program ended, a file held open) left a folder with the new version and settings cut short or missing: every new try then failed with "… already exists" until the folder was deleted by hand, and a damaged `config.toml` could start the new version with all settings at their defaults. The settings are now copied into the hidden folder the new version is unpacked into, and it gets its name only when both are complete; a failed try leaves nothing behind.
 
+- **Fixed:** a damaged settings file (`config.toml` with a value of the wrong kind, or cut short) was read as all settings at their defaults, without a word: folders, hot paths, shortcuts and the rest seemed lost, and the file was overwritten at the next change. What can be read of it is now kept, only what can't is back at its default, the program says so when it starts, and the damaged file is kept beside as `config.toml.damaged`.
+
 ## 0.9.21-beta (2026-12-10)
 
 - **Fixed:** the main window no longer stays a sliver after a Remote Desktop reconnect (or anything else that shrinks it past what a drag could): smaller than 640×400 and not minimized, it grows back to that size, only on the side that is too small.

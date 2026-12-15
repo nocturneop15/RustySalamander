@@ -860,10 +860,17 @@ impl App {
     /// the program's own windows drawn with GDI, `gdiwin`).
     pub fn started(ctx: &egui::Context, args: Vec<String>) -> App {
         crate::debuglog::write("startup: window ready");
-        let cfg = crate::debuglog::time("startup: configuration", Config::load);
+        let (cfg, damaged) = crate::debuglog::time("startup: configuration", Config::load_checked);
         crate::debuglog::write(format!("startup: configuration file {}", sal_core::config::config_path().display()));
         crate::debuglog::time("startup: fonts", || crate::fonts::install(ctx, &cfg.ui_font, &cfg.mono_font));
         let mut app = App::with_config(ctx, cfg, args);
+        if let Some(kept) = damaged {
+            crate::debuglog::error(format!("startup: the settings file was damaged, kept as {}", kept.display()));
+            app.error(trf(
+                "The settings file was damaged, so only part of it could be read: the settings that could not be read are back at their defaults. The damaged file is kept as {file}.",
+                &[("file", &display_path(&kept))],
+            ));
+        }
         if !sal_core::config::settings_writable() {
             let folder = sal_core::config::app_dir().map(|d| display_path(&d)).unwrap_or_default();
             crate::debuglog::error(format!("startup: the program's folder {folder} is read-only, settings will not be saved"));
