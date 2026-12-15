@@ -20,6 +20,8 @@
 
 - **Fixed:** a copied file whose read-only mark couldn't be set at the end (some network drives refuse it) was left at the target although the copy was reported as failed; the next try then found it there as a conflict. It is removed with the failure now.
 
+- **Fixed:** a broken plugin file whose description lacks its functions is listed as broken in Settings instead of crashing the program when started; a DLL in the plugins folder that turns out not to be a plugin is let go at once instead of staying loaded.
+
 ## 0.9.21-beta (2026-12-10)
 
 - **Fixed:** the main window no longer stays a sliver after a Remote Desktop reconnect (or anything else that shrinks it past what a drag could): smaller than 640×400 and not minimized, it grows back to that size, only on the side that is too small.

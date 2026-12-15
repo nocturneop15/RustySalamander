@@ -413,6 +413,9 @@ fn load_library(file: &Path) -> Result<*const Descriptor, String> {
     let entry: extern "C" fn() -> *const Descriptor = unsafe { std::mem::transmute(f) };
     let desc = entry();
     if desc.is_null() {
+        unsafe {
+            let _ = FreeLibrary(module);
+        }
         return Err("not a RustySalamander plugin".into());
     }
     Ok(desc)

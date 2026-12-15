@@ -59,6 +59,12 @@ pub unsafe fn info(desc: *const Descriptor) -> Result<Info, String> {
         let range = if MIN_VERSION == VERSION { VERSION.to_string() } else { format!("{MIN_VERSION} to {VERSION}") };
         return Err(format!("made for another version of the program (interface {version}, this one has {range})"));
     }
+    // read as plain pointers: a null `start` isn't a valid function
+    // pointer, and only a broken plugin has one
+    let start = std::ptr::read(std::ptr::addr_of!((*desc).start).cast::<*const c_void>());
+    if start.is_null() || (*desc).vtable.is_null() {
+        return Err("the plugin is broken (it has no functions)".into());
+    }
     let id = (*desc).id.get().to_owned();
     if id.is_empty() {
         return Err("the plugin has no id".into());
@@ -606,6 +612,19 @@ mod tests {
         assert!(unsafe { info(&NEWER) }.unwrap_err().contains("another version"));
         static OLDER: Descriptor = Descriptor { version: MIN_VERSION - 1, ..crate::export::descriptor::<Mem>(&VTABLE) };
         assert!(unsafe { info(&OLDER) }.unwrap_err().contains("another version"));
+    }
+
+    /// A descriptor without its functions is refused, not called.
+    #[test]
+    fn broken_descriptors_are_refused() {
+        static NO_TABLE: Descriptor = Descriptor { vtable: std::ptr::null(), ..crate::export::descriptor::<Mem>(&VTABLE) };
+        assert!(unsafe { info(&NO_TABLE) }.unwrap_err().contains("broken"));
+        // a null `start`: written over a copy as bytes, never read as a
+        // function pointer
+        let mut d = std::mem::MaybeUninit::new(crate::export::descriptor::<Mem>(&VTABLE));
+        unsafe { std::ptr::write(std::ptr::addr_of_mut!((*d.as_mut_ptr()).start).cast::<*const c_void>(), std::ptr::null()) };
+        assert!(unsafe { info(d.as_ptr()) }.unwrap_err().contains("broken"));
+        assert!(unsafe { info(&crate::export::descriptor::<Mem>(&VTABLE)) }.is_ok());
     }
 
     /// A plugin built for an older interface has a table really shorter:
