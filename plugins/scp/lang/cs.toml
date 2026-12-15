@@ -6,6 +6,7 @@ name = "Čeština"
 plural = "cs"
 
 [strings]
+"The folder {folder} contains a link to a folder it is in: it would never end, so it can't be copied." = "Složka {folder} obsahuje odkaz na složku, ve které sama je: neměla by konce, a proto ji nelze zkopírovat."
 "\"{name}\" already exists." = "„{name}“ už existuje."
 "Cancelled." = "Zrušeno."
 "Cannot connect to {server}: {error}" = "Nelze se připojit k {server}: {error}"

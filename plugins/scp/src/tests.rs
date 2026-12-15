@@ -262,6 +262,16 @@ fn a_session_with_a_real_ssh_server() {
     scp.add(&root, &[(src.join("nový.txt"), format!("{home_inner}\\nový.txt")), (src.join("strom"), format!("{home_inner}\\strom"))], &mut |_, _| true).unwrap();
     assert_eq!(fs::read_to_string(home.join("nový.txt")).unwrap(), "nový obsah");
     assert_eq!(fs::read_to_string(home.join("strom").join("větev").join("list 🍃.txt")).unwrap(), "zelený");
+    // a folder with a link to a folder it is in: an error, not a copy
+    // without end (a stack overflow ends the whole program)
+    fs::create_dir_all(src.join("smyčka")).unwrap();
+    let ok = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(src.join("smyčka").join("zpět")).arg(src.join("smyčka")).stdout(std::process::Stdio::null()).status().unwrap().success();
+    assert!(ok);
+    assert_eq!(disk_size(&src.join("smyčka")), 0, "counted once");
+    let e = scp.add(&root, &[(src.join("smyčka"), format!("{home_inner}\\smyčka"))], &mut |_, _| true).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::InvalidData, "{e}");
+    assert!(scp.list(&root, &home_inner).is_ok(), "the connection goes on");
+    scp.delete(&root, &[format!("{home_inner}\\smyčka")], &mut |_, _| true).unwrap();
 
     // rename, new folder, delete; what exists already is refused
     let at = |n: &str| format!("{home_inner}\\{n}");

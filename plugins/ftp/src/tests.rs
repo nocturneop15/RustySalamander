@@ -133,6 +133,14 @@ fn session(p: &FtpPlugin, root: &Path, home_inner: &str, home: &Path, scratch: &
     if keeps_times {
         assert_eq!(secs(fs::metadata(home.join("nový.txt")).unwrap().modified().unwrap()), secs(old), "the server keeps the file's time");
     }
+    // a folder with a link to a folder it is in: an error, not a copy
+    // without end (a stack overflow ends the whole program)
+    fs::create_dir_all(src.join("smyčka")).unwrap();
+    junction(&src.join("smyčka").join("zpět"), &src.join("smyčka"));
+    assert_eq!(disk_size(&src.join("smyčka")), 0, "counted once");
+    let e = p.add(root, &[(src.join("smyčka"), at("smyčka"))], &mut |_, _| true).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::InvalidData, "{e}");
+    p.delete(root, &[at("smyčka")], &mut |_, _| true).unwrap();
     // a folder copied onto the folder already there merges into it
     fs::write(src.join("strom").join("druhý.txt"), "2").unwrap();
     p.add(root, &[(src.join("strom"), at("strom"))], &mut |_, _| true).unwrap();
@@ -821,6 +829,12 @@ fn data_connections_found_automatically() {
     assert_eq!(p.list(&root, "home").unwrap().items.len(), 3);
     assert_eq!(srv.take_log(), ["PORT"]);
     p.close(&root);
+}
+
+/// A junction `link` to the folder `to` (no rights needed, unlike a symlink).
+pub(crate) fn junction(link: &Path, to: &Path) {
+    let ok = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(to).stdout(Stdio::null()).status().unwrap().success();
+    assert!(ok, "mklink /J {}", link.display());
 }
 
 /// A download that brought fewer bytes than the server listed is an error,

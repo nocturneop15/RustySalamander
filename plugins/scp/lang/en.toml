@@ -8,6 +8,7 @@ name = "English"
 plural = "en"
 
 [strings]
+"The folder {folder} contains a link to a folder it is in: it would never end, so it can't be copied." = "The folder {folder} contains a link to a folder it is in: it would never end, so it can't be copied."
 "\"{name}\" already exists." = "\"{name}\" already exists."
 "Cancelled." = "Cancelled."
 "Cannot connect to {server}: {error}" = "Cannot connect to {server}: {error}"

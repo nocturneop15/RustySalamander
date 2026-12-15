@@ -4,6 +4,7 @@ The plugin's own versions, apart from the program's. Releases are tagged `ftp-v<
 
 ## 0.1.3-alpha (unreleased)
 
+- **Fixed:** copying a folder that holds a link (junction) to a folder it is in, to the server, ended the whole program (the copy went round the loop until it ran out of stack). It now stops with an error that names the folder.
 - **Fixed:** a download cut short on the way (a proxy or firewall closing the data connection, a server whose disk filled up) while the server still reported success was taken as complete: the copy had only the first part of the file. A file that arrives with fewer bytes than the server listed is now an error, and the incomplete copy is removed.
 
 ## 0.1.2-alpha (2026-11-11)

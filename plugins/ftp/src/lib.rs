@@ -163,13 +163,37 @@ fn whole(name: &str, got: u64, size: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Bytes in a file or folder tree on disk.
+/// Bytes in a file or folder tree on disk; a folder reached again through a
+/// link (a loop) counts once.
 fn disk_size(p: &Path) -> u64 {
-    match std::fs::metadata(p) {
-        Ok(m) if m.is_dir() => std::fs::read_dir(p).map(|rd| rd.flatten().map(|e| disk_size(&e.path())).sum()).unwrap_or(0),
-        Ok(m) => m.len(),
-        Err(_) => 0,
+    fn walk(p: &Path, branch: &mut Vec<PathBuf>) -> u64 {
+        match std::fs::metadata(p) {
+            Ok(m) if m.is_dir() => {
+                if enter_folder(p, branch).is_err() {
+                    return 0;
+                }
+                let n = std::fs::read_dir(p).map(|rd| rd.flatten().map(|e| walk(&e.path(), branch)).sum()).unwrap_or(0);
+                branch.pop();
+                n
+            }
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        }
     }
+    walk(p, &mut Vec::new())
+}
+
+/// Go into the folder `dir` on disk, below the folders `branch` (each as
+/// [`std::fs::canonicalize`] gives it), adding it there. A folder that is
+/// one of them, reached again through a link or junction, is an error: the
+/// tree would never end (and copying it would overflow the stack).
+pub(crate) fn enter_folder(dir: &Path, branch: &mut Vec<PathBuf>) -> io::Result<()> {
+    let real = std::fs::canonicalize(dir)?;
+    if branch.contains(&real) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, trf("The folder {folder} contains a link to a folder it is in: it would never end, so it can't be copied.", &[("folder", &dir.display())])));
+    }
+    branch.push(real);
+    Ok(())
 }
 
 /// A local file read for an upload, counting for the progress bar; the
@@ -483,10 +507,12 @@ impl FtpPlugin {
 
     /// Copy the file or folder tree `disk` to the server path `remote`;
     /// `existing` is what is there now.
-    fn put(c: &dyn Remote, disk: &Path, remote: &str, existing: Option<&Entry>, sent: &mut u64, total: u64, progress: &mut Progress) -> io::Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    fn put(c: &dyn Remote, disk: &Path, remote: &str, existing: Option<&Entry>, sent: &mut u64, total: u64, progress: &mut Progress, branch: &mut Vec<PathBuf>) -> io::Result<()> {
         let md = std::fs::metadata(disk)?;
         let name = remote.rsplit('/').next().unwrap_or(remote);
         if md.is_dir() {
+            enter_folder(disk, branch)?;
             let there: HashMap<String, Entry> = match existing {
                 Some(e) if e.dir => c.list(remote)?.into_iter().map(|e| (e.name.clone(), e)).collect(),
                 Some(_) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, trf("\"{name}\" already exists.", &[("name", &name)]))),
@@ -499,8 +525,9 @@ impl FtpPlugin {
             entries.sort_by_key(|e| e.file_name());
             for e in entries {
                 let n = e.file_name().to_string_lossy().into_owned();
-                Self::put(c, &e.path(), &join_remote(remote, &n), there.get(&n), sent, total, progress)?;
+                Self::put(c, &e.path(), &join_remote(remote, &n), there.get(&n), sent, total, progress, branch)?;
             }
+            branch.pop();
             return Ok(());
         }
         if existing.is_some_and(|e| e.dir) {
@@ -611,7 +638,7 @@ impl FolderPlugin for FtpPlugin {
                 listed.insert(parent.to_owned(), c.list(&remote_path(parent))?);
             }
             let existing = listed[parent].iter().find(|e| e.name == name).cloned();
-            Self::put(&*c, disk, &remote_path(inner), existing.as_ref(), &mut sent, total, progress)?;
+            Self::put(&*c, disk, &remote_path(inner), existing.as_ref(), &mut sent, total, progress, &mut Vec::new())?;
         }
         progress(sent, sent);
         Ok(())

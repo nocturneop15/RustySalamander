@@ -2,6 +2,10 @@
 
 The plugin's own versions, apart from the program's. Releases are tagged `scp-v<version>` in the RustySalamander repository.
 
+## 0.6.2-alpha (unreleased)
+
+- **Fixed:** copying a folder that holds a link (junction) to a folder it is in, to the server, ended the whole program (the copy went round the loop until it ran out of stack). It now stops with an error that names the folder.
+
 ## 0.6.1-alpha (2026-11-11)
 
 - **Connect form checked:** the server and user names may not contain control characters, and a server name is at most 253 characters.

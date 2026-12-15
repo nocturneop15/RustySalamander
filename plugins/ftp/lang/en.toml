@@ -8,6 +8,7 @@ name = "English"
 plural = "en"
 
 [strings]
+"The folder {folder} contains a link to a folder it is in: it would never end, so it can't be copied." = "The folder {folder} contains a link to a folder it is in: it would never end, so it can't be copied."
 "\"{name}\" already exists." = "\"{name}\" already exists."
 "\"{name}\" arrived incomplete ({got} of {size} bytes): the connection was cut. Copy it again." = "\"{name}\" arrived incomplete ({got} of {size} bytes): the connection was cut. Copy it again."
 "\"{name}\" is no longer on the server." = "\"{name}\" is no longer on the server."

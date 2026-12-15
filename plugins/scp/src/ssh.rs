@@ -328,7 +328,7 @@ impl Connection {
         let (r, mut w) = tokio::io::split(ch.into_stream());
         let mut r = BufReader::new(r);
         read_ack(&mut r).await?;
-        send(&mut r, &mut w, disk, name, progress, sent).await?;
+        send(&mut r, &mut w, disk, name, progress, sent, &mut Vec::new()).await?;
         w.shutdown().await?;
         // let the server finish writing before the channel goes away
         let mut rest = Vec::new();
@@ -426,8 +426,9 @@ async fn read_ack<R: tokio::io::AsyncBufRead + Unpin>(r: &mut R) -> io::Result<(
     Err(remote_error(&line, 1))
 }
 
-/// Send a file or a folder tree with the SCP protocol.
-async fn send<R, W>(r: &mut R, w: &mut W, disk: &Path, name: &str, progress: &mut dyn FnMut(u64) -> bool, sent: &mut u64) -> io::Result<()>
+/// Send a file or a folder tree with the SCP protocol; `branch`: the
+/// folders it is in ([`crate::enter_folder`]).
+async fn send<R, W>(r: &mut R, w: &mut W, disk: &Path, name: &str, progress: &mut dyn FnMut(u64) -> bool, sent: &mut u64, branch: &mut Vec<PathBuf>) -> io::Result<()>
 where
     R: tokio::io::AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -437,13 +438,15 @@ where
     }
     let md = std::fs::metadata(disk)?;
     if md.is_dir() {
+        crate::enter_folder(disk, branch)?;
         w.write_all(format!("D0755 0 {name}\n").as_bytes()).await?;
         read_ack(r).await?;
         let mut entries: Vec<_> = std::fs::read_dir(disk)?.collect::<Result<_, _>>()?;
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
-            Box::pin(send(r, w, &e.path(), &e.file_name().to_string_lossy(), progress, sent)).await?;
+            Box::pin(send(r, w, &e.path(), &e.file_name().to_string_lossy(), progress, sent, branch)).await?;
         }
+        branch.pop();
         w.write_all(b"E\n").await?;
         return read_ack(r).await;
     }

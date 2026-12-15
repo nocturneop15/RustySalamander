@@ -3470,7 +3470,7 @@ dependencies = [
 
 [[package]]
 name = "sal-plugin-scp"
-version = "0.6.1-alpha"
+version = "0.6.2-alpha"
 dependencies = [
  "russh",
  "sal-plugin-api",
