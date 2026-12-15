@@ -841,6 +841,21 @@ pub(crate) fn junction(link: &Path, to: &Path) {
     assert!(ok, "mklink /J {}", link.display());
 }
 
+/// A server and its port as typed, IPv6 in brackets among them.
+#[test]
+fn server_and_port() {
+    let s = |t: &str| split_host_port(t);
+    assert_eq!(s("[::1]:2121"), ("::1".to_owned(), Some("2121".to_owned())));
+    assert_eq!(s("[::1]"), ("::1".to_owned(), None));
+    assert_eq!(s("::1"), ("::1".to_owned(), None));
+    assert_eq!(s("fe80::1:22"), ("fe80::1:22".to_owned(), None), "bare IPv6: no port");
+    assert_eq!(s("host.example:2121"), ("host.example".to_owned(), Some("2121".to_owned())));
+    assert_eq!(s("host.example"), ("host.example".to_owned(), None));
+    assert_eq!(s("host:abc"), ("host:abc".to_owned(), None));
+    assert_eq!(s("[::1"), ("[::1".to_owned(), None), "refused later as a name");
+    assert_eq!(s("[::1]x"), ("[::1]x".to_owned(), None));
+}
+
 /// A download that brought fewer bytes than the server listed is an error,
 /// even when the server said the transfer went well; more (a link) is not.
 #[test]

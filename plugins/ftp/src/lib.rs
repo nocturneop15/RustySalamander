@@ -163,6 +163,30 @@ fn whole(name: &str, got: u64, size: u64) -> io::Result<()> {
     Ok(())
 }
 
+/// A server as typed, and the port typed with it: `host:21`, `[::1]:2121`,
+/// `[::1]`, or a bare IPv6 address (`::1`, its colons no port). A `[`
+/// without its `]` stays in the name (refused as one).
+fn split_host_port(text: &str) -> (String, Option<String>) {
+    let port = |p: &str| (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())).then(|| p.to_owned());
+    if let Some(rest) = text.strip_prefix('[') {
+        return match rest.split_once(']') {
+            Some((h, "")) => (h.to_owned(), None),
+            Some((h, after)) => match after.strip_prefix(':').and_then(port) {
+                Some(p) => (h.to_owned(), Some(p)),
+                None => (text.to_owned(), None),
+            },
+            None => (text.to_owned(), None),
+        };
+    }
+    match text.split_once(':') {
+        Some((h, p)) if !p.contains(':') => match port(p) {
+            Some(p) => (h.to_owned(), Some(p)),
+            None => (text.to_owned(), None),
+        },
+        _ => (text.to_owned(), None),
+    }
+}
+
 /// Bytes in a file or folder tree on disk; a folder reached again through a
 /// link (a loop) counts once.
 fn disk_size(p: &Path) -> u64 {
@@ -365,14 +389,11 @@ impl FtpPlugin {
             host = h.to_owned();
         }
         let mut port_text = get("port").to_owned();
-        if let Some((h, p)) = host.clone().rsplit_once(':').filter(|(h, p)| !h.contains(':') && p.bytes().all(|b| b.is_ascii_digit()) && !p.is_empty()) {
-            host = h.to_owned();
-            if port_text.is_empty() {
-                port_text = p.to_owned();
-            }
+        let (host, port_given) = split_host_port(&host);
+        if let (Some(p), true) = (port_given, port_text.is_empty()) {
+            port_text = p;
         }
-        let host = host.trim_start_matches('[').trim_end_matches(']').to_owned();
-        if host.is_empty() || host.contains(['/', '\\', ' ', '@']) || host.chars().any(char::is_control) || host.len() > 253 {
+        if host.is_empty() || host.contains(['/', '\\', ' ', '@', '[', ']']) || host.chars().any(char::is_control) || host.len() > 253 {
             return Err(invalid(n_("Enter the server's name or address.")));
         }
         if user.contains(['/', '\\', '@', ':']) || user.chars().any(char::is_control) || (protocol == Protocol::Sftp && (user.is_empty() || user.contains(' '))) {

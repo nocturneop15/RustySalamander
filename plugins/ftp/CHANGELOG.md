@@ -9,6 +9,7 @@ The plugin's own versions, apart from the program's. Releases are tagged `ftp-v<
 - **Fixed:** an SFTP server was refused as having a changed key when the plugin's own `known_hosts` had an old key for it, even though `~/.ssh/known_hosts` or the SCP plugin's file had its current one. As in OpenSSH, a key is now trusted when any of the files has it, and refused as changed only when none does.
 - **Fixed:** the list of accepted certificates (`known_certificates`) was rewritten in place, so a crash while saving could lose every certificate accepted before; it is now written whole beside it and put in its place, one connection at a time.
 
+- **Fixed:** an IPv6 server typed with a port in brackets, `[::1]:2121`, was taken as the server `::1]:2121` on port 21. The bracketed form is read as it should be; a bare `::1` is still taken whole, its colons no port.
 ## 0.1.2-alpha (2026-11-11)
 
 - **No command smuggled to the server:** a line break in a path or in the password is refused (it would have ended the FTP command and started another one); the server and user names may not contain control characters, and a server name is at most 253 characters.
