@@ -639,17 +639,26 @@ fn keep_damaged(p: &Path) -> io::Result<()> {
 
 /// Write `text` as the file `p`, whole or not at all: written beside it
 /// under a name of its own (no other save, here or in another copy of the
-/// program, writes the same one), then put in its place.
+/// program, writes the same one), on the disk (not only in Windows' memory,
+/// so a power cut can't leave the new name with no data), then put in its
+/// place.
 fn replace(p: &Path, text: &str) -> io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut name = p.file_name().unwrap_or_default().to_owned();
     name.push(format!(".{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let tmp = p.with_file_name(name);
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, p).inspect_err(|_| {
+    write_durable(&tmp, text.as_bytes()).and_then(|()| fs::rename(&tmp, p)).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
+}
+
+/// Write `data` as the new file `p` and make sure it is on the disk.
+pub fn write_durable(p: &Path, data: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut f = fs::File::create(p)?;
+    f.write_all(data)?;
+    f.sync_all()
 }
 
 #[cfg(test)]

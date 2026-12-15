@@ -20,7 +20,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use sal_plugin_api::{export_plugin, n_, tr, FolderPlugin, Index, Item, Plugin, Progress, Sink};
+use sal_plugin_api::{export_plugin, n_, settings, tr, FolderPlugin, Index, Item, Plugin, Progress, Sink};
 
 /// The plugin's state. It has none: everything is read from the file each
 /// time, which also makes it trivially thread-safe.
@@ -59,17 +59,16 @@ fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// Write the list again with `paths`; through a temporary file, so a
-/// failure leaves the old list as it was.
+/// Write the list again with `paths`; through a temporary file put in its
+/// place when it is whole and on the disk ([`settings::replace`]), so a
+/// failure, or a power cut, leaves the old list as it was.
 fn save(file: &Path, paths: &[PathBuf]) -> io::Result<()> {
     let mut text = String::new();
     for p in paths {
         text.push_str(&p.to_string_lossy());
         text.push_str("\r\n");
     }
-    let temp = file.with_extension("filelist.new");
-    fs::write(&temp, text)?;
-    fs::rename(&temp, file)
+    settings::replace(file, &text)
 }
 
 /// The error for an operation a file list can't do; `msg` is a whole

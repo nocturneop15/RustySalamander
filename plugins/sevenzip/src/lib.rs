@@ -114,9 +114,10 @@ impl SevenZip {
             let items = plan(&Index::default())?;
             self.lib.write(None, format, &temp, &items, progress)
         };
-        // the new archive isn't left beside the old one when it can't take
-        // its place (the old one open in another program)
-        result.and_then(|()| fs::rename(&temp, archive)).inspect_err(|_| {
+        // on the disk before it takes the old one's place (a power cut can't
+        // leave the archive's name with no data); not left beside the old
+        // one when it can't take its place (open in another program)
+        result.and_then(|()| fs::File::options().write(true).open(&temp)?.sync_all()).and_then(|()| fs::rename(&temp, archive)).inspect_err(|_| {
             let _ = fs::remove_file(&temp);
         })
     }

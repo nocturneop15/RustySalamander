@@ -8,6 +8,8 @@
 
 - **Fixed:** a move to another drive could lose files to a power cut: the originals were deleted while their copies could still be only in Windows' memory, not on the disk. Each copy is now written to the disk before its original is deleted, whatever **Verify** is set to (moves between drives are a little slower for it; moves on one drive are renames and unchanged).
 
+- **Fixed:** the settings (`config.toml`) and the plugins' own files, saved by writing a new file and putting it in place of the old one, could be left empty by a power cut just after a save: the new file's name was saved before its contents reached the disk. Each is now on the disk before it takes the old one's place.
+
 ## 0.9.21-beta (2026-12-10)
 
 - **Fixed:** the main window no longer stays a sliver after a Remote Desktop reconnect (or anything else that shrinks it past what a drag could): smaller than 640×400 and not minimized, it grows back to that size, only on the side that is too small.

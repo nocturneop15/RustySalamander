@@ -152,7 +152,9 @@ pub fn keep_damaged(file: &Path) -> io::Result<()> {
 
 /// Write `text` as `file`, whole or not at all: written beside it under a
 /// name of its own (no other save, here or in another copy of the program,
-/// writes the same one), then put in its place.
+/// writes the same one), on the disk (not only in Windows' memory, so a
+/// power cut can't leave the new name with no data), then put in its place.
+/// The way for a plugin to save a file of its own.
 pub fn replace(file: &Path, text: &str) -> io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -162,8 +164,13 @@ pub fn replace(file: &Path, text: &str) -> io::Result<()> {
     let mut name = file.file_name().unwrap_or_default().to_owned();
     name.push(format!(".{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let tmp = file.with_file_name(name);
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, file).inspect_err(|_| {
+    let written = (|| {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()
+    })();
+    written.and_then(|()| fs::rename(&tmp, file)).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
 }
