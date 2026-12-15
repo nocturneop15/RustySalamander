@@ -10,6 +10,8 @@
 
 - **Fixed:** the settings (`config.toml`) and the plugins' own files, saved by writing a new file and putting it in place of the old one, could be left empty by a power cut just after a save: the new file's name was saved before its contents reached the disk. Each is now on the disk before it takes the old one's place.
 
+- **Fixed:** an update installed **in a new folder** that stopped while copying the settings (the program ended, a file held open) left a folder with the new version and settings cut short or missing: every new try then failed with "… already exists" until the folder was deleted by hand, and a damaged `config.toml` could start the new version with all settings at their defaults. The settings are now copied into the hidden folder the new version is unpacked into, and it gets its name only when both are complete; a failed try leaves nothing behind.
+
 ## 0.9.21-beta (2026-12-10)
 
 - **Fixed:** the main window no longer stays a sliver after a Remote Desktop reconnect (or anything else that shrinks it past what a drag could): smaller than 640×400 and not minimized, it grows back to that size, only on the side that is too small.

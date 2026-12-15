@@ -544,9 +544,8 @@ pub fn install(ctx: &egui::Context, update: Update, how: How) -> Install {
                     Ok(Progress::Done { folder: target, copied: Vec::new(), in_place: true })
                 }
                 (Target::Program, How::NewFolder { own }) => {
-                    unpack_release(&zip, &target)?;
                     let app = sal_core::config::app_dir().ok_or("the program's folder is unknown")?;
-                    let copied = migrate(&app, &target, own).map_err(|e| format!("copying the settings: {e}"))?;
+                    let copied = install_new_folder(&zip, &target, &app, own)?;
                     Ok(Progress::Done { folder: target, copied, in_place: false })
                 }
                 (Target::Plugin { .. }, _) => {
@@ -1197,7 +1196,22 @@ fn list_files(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
 /// leaves no half-installed version behind. The zip's single top folder
 /// (`RustySalamander-<version>-win64`) is left out.
 pub fn unpack_release(zip: &[u8], target: &Path) -> Result<(), String> {
-    unpack(zip, target, &|stage| stage.join("rustysalamander.exe").is_file(), "the zip has no rustysalamander.exe")
+    unpack(zip, target, &|stage| stage.join("rustysalamander.exe").is_file(), "the zip has no rustysalamander.exe", &mut |_| Ok(()))
+}
+
+/// Install a release zip into the new folder `target`, with the settings of
+/// the program folder `old` ([`migrate`]; `own`: also the user's plugins and
+/// languages). Both go into the hidden staging folder first, so `target`
+/// exists only once it is a whole program with its settings: a stop half
+/// way leaves nothing a new try would refuse ("already exists"), and never
+/// a new version with settings cut short. Returns what was copied.
+pub fn install_new_folder(zip: &[u8], target: &Path, old: &Path, own: bool) -> Result<Vec<String>, String> {
+    let mut copied = Vec::new();
+    unpack(zip, target, &|stage| stage.join("rustysalamander.exe").is_file(), "the zip has no rustysalamander.exe", &mut |stage| {
+        copied = migrate(old, stage, own).map_err(|e| format!("copying the settings: {e}"))?;
+        Ok(())
+    })?;
+    Ok(copied)
 }
 
 /// Unpack a plugin's zip into `target` (a staging folder that must not
@@ -1206,12 +1220,13 @@ pub fn unpack_plugin(zip: &[u8], target: &Path) -> Result<(), String> {
     let has_plugin = |stage: &Path| {
         fs::read_dir(stage).is_ok_and(|d| d.flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case(abi::EXTENSION))))
     };
-    unpack(zip, target, &has_plugin, "the zip has no plugin")
+    unpack(zip, target, &has_plugin, "the zip has no plugin", &mut |_| Ok(()))
 }
 
 /// Unpack `zip` into `target` through a staging folder, renamed only when
-/// `complete` says the result is whole; else nothing is left behind.
-fn unpack(zip: &[u8], target: &Path, complete: &dyn Fn(&Path) -> bool, incomplete: &str) -> Result<(), String> {
+/// `complete` says the result is whole and `finish` has added to it what
+/// it adds; else nothing is left behind.
+fn unpack(zip: &[u8], target: &Path, complete: &dyn Fn(&Path) -> bool, incomplete: &str, finish: &mut dyn FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
     let entries = zip_entries(zip)?;
     let name = target.file_name().ok_or("no folder name")?.to_string_lossy();
     let stage = target.with_file_name(format!(".{name}.partial"));
@@ -1241,6 +1256,7 @@ fn unpack(zip: &[u8], target: &Path, complete: &dyn Fn(&Path) -> bool, incomplet
         if !complete(&stage) {
             return Err(incomplete.into());
         }
+        finish(&stage)?;
         fs::rename(&stage, target).map_err(|err| format!("{}: {err}", target.display()))
     })();
     if r.is_err() {
@@ -2252,8 +2268,17 @@ mod tests {
         assert_eq!(copied, ["config.toml", r"plugins\scp\known_hosts"]);
         assert!(!without.join("plugins").join("ltocatalog").exists(), "no half plugin without its program");
         let with = t.path().join("apps").join("0.9.9b");
-        unpack_release(&zip, &with).unwrap();
-        let mut copied = migrate(&old, &with, true).unwrap();
+        // settings that can't be copied (a file held open): no new folder at
+        // all, nothing half done to refuse a new try
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::File::options().read(true).share_mode(0).open(old.join("plugins").join("scp").join("known_hosts")).unwrap()
+        };
+        let e = install_new_folder(&zip, &with, &old, true).unwrap_err();
+        assert!(e.starts_with("copying the settings"), "{e}");
+        assert!(!with.exists() && !t.path().join("apps").join(".0.9.9b.partial").exists());
+        drop(held);
+        let mut copied = install_new_folder(&zip, &with, &old, true).unwrap();
         copied.sort();
         assert_eq!(copied, ["config.toml", r"lang\de.toml", r"plugins\loose.spl", r"plugins\ltocatalog\", r"plugins\scp\known_hosts"]);
         assert_eq!(fs::read_to_string(with.join("plugins/ltocatalog/ltocatalog.spl")).unwrap(), "own plugin");
