@@ -22,6 +22,8 @@
 
 - **Fixed:** a broken plugin file whose description lacks its functions is listed as broken in Settings instead of crashing the program when started; a DLL in the plugins folder that turns out not to be a plugin is let go at once instead of staying loaded.
 
+- **Safer updates:** a downloaded update (of the program or a plugin) is checked against the SHA-256 checksum GitHub publishes for it, so a file damaged on the way is never installed; a download that was cut or damaged is tried once more before an error is shown.
+
 ## 0.9.21-beta (2026-12-10)
 
 - **Fixed:** the main window no longer stays a sliver after a Remote Desktop reconnect (or anything else that shrinks it past what a drag could): smaller than 640×400 and not minimized, it grows back to that size, only on the side that is too small.

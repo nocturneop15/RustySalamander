@@ -117,6 +117,9 @@ pub struct Release {
     pub asset: String,
     pub asset_url: String,
     pub asset_size: u64,
+    /// The zip's SHA-256 as GitHub gives it (`digest`, lowercase hex);
+    /// empty for releases from before GitHub had it.
+    pub asset_sha256: String,
     /// The program versions a plugin release works with, from its notes
     /// ([`program_range`]); empty for no limit.
     pub program_min: String,
@@ -385,10 +388,46 @@ pub fn newest(json: &str, prefix: &str, current: &str, accept: &dyn Fn(&str) -> 
             asset: zip["name"].as_str().unwrap_or_default().to_owned(),
             asset_url: zip["browser_download_url"].as_str().unwrap_or_default().to_owned(),
             asset_size: zip["size"].as_u64().unwrap_or(0),
+            asset_sha256: zip["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).unwrap_or_default().to_ascii_lowercase(),
         };
         best = Some((v, release));
     }
     Ok(best.map(|(_, r)| r))
+}
+
+/// The zip of `release`, whole and as published: its size and, when GitHub
+/// gives it, its SHA-256 are checked. `set` shows the progress.
+fn download(release: &Release, set: &dyn Fn(Progress)) -> Result<Vec<u8>, String> {
+    let mut zip = Vec::with_capacity(release.asset_size as usize);
+    let mut last = 0;
+    set(Progress::Downloading { done: 0, total: release.asset_size });
+    http_get(&release.asset_url, "application/octet-stream", &mut |chunk, total| {
+        zip.extend_from_slice(chunk);
+        // a repaint per 64 KB is plenty
+        if zip.len() - last >= 64 * 1024 {
+            last = zip.len();
+            set(Progress::Downloading { done: zip.len() as u64, total: total.unwrap_or(release.asset_size) });
+        }
+        Ok(())
+    })?;
+    check_download(release, &zip)?;
+    Ok(zip)
+}
+
+/// Whether `zip` is the asset of `release`: its size, and its SHA-256 when
+/// known.
+fn check_download(release: &Release, zip: &[u8]) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    if release.asset_size != 0 && zip.len() as u64 != release.asset_size {
+        return Err(format!("the download is incomplete ({} of {} bytes)", zip.len(), release.asset_size));
+    }
+    if !release.asset_sha256.is_empty() {
+        let got: String = Sha256::digest(zip).iter().map(|b| format!("{b:02x}")).collect();
+        if got != release.asset_sha256 {
+            return Err(format!("the download is damaged (its SHA-256 is {got}, the release's {})", release.asset_sha256));
+        }
+    }
+    Ok(())
 }
 
 /// Where a program release is installed: a folder named by its version,
@@ -513,20 +552,11 @@ pub fn install(ctx: &egui::Context, update: Update, how: How) -> Install {
                 }
                 Target::Plugin { dir, .. } => staged_dir(dir).ok_or("the plugin's folder is unknown")?,
             };
-            let mut zip = Vec::with_capacity(release.asset_size as usize);
-            let mut last = 0;
-            http_get(&release.asset_url, "application/octet-stream", &mut |chunk, total| {
-                zip.extend_from_slice(chunk);
-                // a repaint per 64 KB is plenty
-                if zip.len() - last >= 64 * 1024 {
-                    last = zip.len();
-                    set(Progress::Downloading { done: zip.len() as u64, total: total.unwrap_or(release.asset_size) });
-                }
-                Ok(())
+            // a download cut or spoilt on the way is tried once more
+            let zip = download(&release, &set).or_else(|e| {
+                crate::debuglog::write(format!("update: download failed ({e}), trying again"));
+                download(&release, &set)
             })?;
-            if release.asset_size != 0 && zip.len() as u64 != release.asset_size {
-                return Err(format!("the download is incomplete ({} of {} bytes)", zip.len(), release.asset_size));
-            }
             set(Progress::Unpacking);
             // one install of this program at a time (they wait their turn:
             // the lock below is the same file for all of them, and would make
@@ -1550,6 +1580,15 @@ mod tests {
         assert_eq!((r.version.as_str(), r.tag.as_str()), ("0.2.2-alpha", "v0.2.2-alpha"));
         assert_eq!(r.page, "https://github.com/r/releases/tag/v0.2.2-alpha");
         assert_eq!((r.asset_url.as_str(), r.asset_size), ("https://github.com/r/z.zip", 7126108));
+        assert_eq!(r.asset_sha256, "", "no digest given");
+        // GitHub's digest is taken, and a zip that doesn't match it refused
+        let with = LIST.replace(r#""size": 7126108}"#, r#""size": 7126108, "digest": "sha256:2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824"}"#);
+        let mut r = program(&with, "0.2.1-alpha").unwrap().unwrap();
+        assert_eq!(r.asset_sha256, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+        r.asset_size = 5;
+        assert_eq!(check_download(&r, b"hello"), Ok(()));
+        assert!(check_download(&r, b"hellO").unwrap_err().contains("damaged"));
+        assert!(check_download(&r, b"hell").unwrap_err().contains("incomplete"));
         // nothing newer
         assert_eq!(program(LIST, "0.2.2-alpha").unwrap(), None);
         assert_eq!(program(LIST, "0.2.2").unwrap(), None, "a final release is newer than its alphas");

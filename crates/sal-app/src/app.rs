@@ -11114,6 +11114,7 @@ mod tests {
             asset: asset.into(),
             asset_url: String::new(),
             asset_size: 7_126_108,
+            asset_sha256: String::new(),
             program_min: String::new(),
             program_max: String::new(),
         };
