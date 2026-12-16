@@ -15,6 +15,8 @@
 # - changelog: its changelog in that repository, shown before installing
 # - name, description: as shown in the offer, by language code; English is
 #   used for languages not given
+# - bundle = false: offered in Settings -> Plugins, but not packed into the
+#   program's release zip (tools\get-plugins.ps1 leaves it out)
 #
 # The list is signed with RustySalamander's key (official.toml.minisig next
 # to it): programs from 0.9.25-beta use only a list with a valid signature,
@@ -23,7 +25,7 @@
 # signed with that key. Never edit it without signing it again:
 # `tools\sign.ps1 -Official` raises the serial, sets the date six months
 # ahead and signs it. Programs before 0.9.25-beta ignore all of this.
-serial = 1
+serial = 2
 expires = "2027-06-16"
 
 [[plugin]]
@@ -73,3 +75,12 @@ tag = "compare-v"
 changelog = "CHANGELOG.md"
 name = { en = "Compare", cs = "Porovnat" }
 description = { en = "Compares two files side by side, or two folders in the two panels, with the differences marked.", cs = "Porovná dva soubory vedle sebe, nebo dvě složky v obou panelech, s vyznačenými rozdíly." }
+
+[[plugin]]
+id = "ltocatalog"
+repo = "nocturneop15/RustySalamander-LTOCatalog"
+tag = "ltocatalog-v"
+changelog = "CHANGELOG.md"
+bundle = false
+name = { en = "LTO tape catalog", cs = "Katalog pásek LTO" }
+description = { en = "LTFS tapes in an LTO tape library, browsed from an offline catalog; the library loads a tape when files are copied from or to it.", cs = "Pásky LTFS v páskové knihovně LTO, procházené z offline katalogu; knihovna pásku zavede, když se z ní nebo na ni kopírují soubory." }

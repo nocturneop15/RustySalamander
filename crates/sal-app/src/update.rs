@@ -2054,7 +2054,7 @@ mod tests {
         let list = parse_official(&fs::read_to_string(root.join(OFFICIAL)).unwrap()).unwrap();
         let mut ids: Vec<&str> = list.iter().map(|p| p.id.as_str()).collect();
         ids.sort();
-        assert_eq!(ids, ["7zip", "compare", "ftp", "scp", "search", "viewer"]);
+        assert_eq!(ids, ["7zip", "compare", "ftp", "ltocatalog", "scp", "search", "viewer"]);
         for p in &list {
             assert_eq!(p.tag, format!("{}-v", p.id));
             assert!(p.repo.starts_with("nocturneop15/RustySalamander-"), "{}: {}", p.id, p.repo);

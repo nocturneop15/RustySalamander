@@ -25,6 +25,8 @@ New-Item -ItemType Directory -Force $work | Out-Null
 $list = Get-Content "$root\plugins\official.toml" -Raw
 foreach ($block in ($list -split '(?m)^\[\[plugin\]\]' | Select-Object -Skip 1)) {
     $field = { param($name) [regex]::Match($block, "(?m)^$name = `"([^`"]*)`"").Groups[1].Value }
+    # offered in Settings -> Plugins only, not packed with the program
+    if ($block -match '(?m)^bundle = false') { continue }
     $id = & $field "id"
     $tag = & $field "tag"; if (-not $tag) { $tag = "$id-v" }
     $repo = & $field "repo"; if (-not $repo) { $repo = "nocturneop15/RustySalamander" }
