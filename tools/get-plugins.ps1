@@ -32,7 +32,9 @@ foreach ($block in ($list -split '(?m)^\[\[plugin\]\]' | Select-Object -Skip 1))
     $repo = & $field "repo"; if (-not $repo) { $repo = "nocturneop15/RustySalamander" }
     # the newest release that has a zip for this interface
     $found = $null
-    foreach ($r in Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=50" -Headers $headers) {
+    # through a variable: PowerShell 7 passes the JSON array on as one item
+    $releases = Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=50" -Headers $headers
+    foreach ($r in $releases) {
         if ($r.draft -or -not $r.tag_name.StartsWith($tag)) { continue }
         $version = $r.tag_name.Substring($tag.Length)
         $asset = $r.assets | Where-Object { $_.name -eq "$id-$version-api$api.zip" } | Select-Object -First 1
