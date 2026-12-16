@@ -284,7 +284,7 @@ pub fn read_catalog(
     installed: &[Installed],
     repos: &[String],
     plugins: Option<&Path>,
-    official: &mut dyn FnMut() -> Result<String, String>,
+    official: &mut dyn FnMut() -> Result<update::Signed, String>,
     manifest: &mut dyn FnMut(&str) -> Result<String, String>,
     list: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> Catalog {
@@ -316,7 +316,7 @@ pub fn start_catalog(ctx: &egui::Context, installed: Vec<Installed>, repos: Vec<
     std::thread::spawn(move || {
         let c = if cfg!(test) {
             let offline = || Err::<String, String>("offline (a test)".into());
-            read_catalog(&installed, &repos, plugins.as_deref(), &mut || offline(), &mut |_| offline(), &mut |_| offline())
+            read_catalog(&installed, &repos, plugins.as_deref(), &mut || Err("offline (a test)".into()), &mut |_| offline(), &mut |_| offline())
         } else {
             read_catalog(&installed, &repos, plugins.as_deref(), &mut update::official_list, &mut update::manifest, &mut update::releases)
         };
@@ -460,7 +460,7 @@ mod tests {
         ]"#
         );
         let mine_repo = format!(r#"[{{"tag_name": "mine-v1.0.0", "draft": false, "html_url": "m", "assets": [{{"name": "mine-1.0.0-api{now}.zip", "browser_download_url": "mz", "size": 3}}]}}]"#);
-        let official_text = "[[plugin]]\nid = \"ftp\"\nname = { en = \"FTP\" }\n\n[[plugin]]\nid = \"viewer\"\nname = { en = \"Viewer\" }\n";
+        let official_text = "serial = 1\nexpires = \"2999-12-31\"\n\n[[plugin]]\nid = \"ftp\"\nname = { en = \"FTP\" }\n\n[[plugin]]\nid = \"viewer\"\nname = { en = \"Viewer\" }\n";
         let t = tempfile::tempdir().unwrap();
         let plugins = t.path().join("plugins");
         std::fs::create_dir_all(&plugins).unwrap();
@@ -470,7 +470,7 @@ mod tests {
             &inst,
             &["me/mine".into(), "me/broken".into()],
             Some(&plugins),
-            &mut || Ok(official_text.into()),
+            &mut || Ok(update::tests::signed(official_text)),
             &mut |repo| if repo == "me/mine" { Ok("id = \"mine\"\nname = { en = \"Mine\" }".into()) } else { Err("404".into()) },
             &mut |repo| {
                 asked.push(repo.to_owned());

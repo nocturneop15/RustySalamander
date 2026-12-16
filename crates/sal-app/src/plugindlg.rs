@@ -518,6 +518,8 @@ impl PluginDialog {
             // a repository that signs: its key kept at the first install, and
             // every later one checked against it
             let key = match (cfg.plugin_keys.get(&source.repo), custom && !row.key_pub.is_empty()) {
+                // an official plugin: signed by RustySalamander
+                _ if row.origin == Some(crate::plugins::list::Origin::Official) => update::OFFICIAL_KEY.to_owned(),
                 (Some(pinned), true) if pinned.trim() != row.key_pub.trim() => {
                     self.problem = Some((row.id.clone(), trf("The signing key of {repo} isn't the one it had when a plugin was first installed from it. It isn't installed: the repository may be in someone else's hands. Remove the repository and add it again only if you know why the key changed.", &[("repo", &source.repo)])));
                     return;
@@ -576,7 +578,7 @@ impl PluginDialog {
                 release: release.clone(),
                 repo: source.repo.clone(),
                 changelog: source.changelog.clone(),
-                key: cfg.plugin_keys.get(&source.repo).cloned().unwrap_or_default(),
+                key: if row.origin == Some(crate::plugins::list::Origin::Official) { update::OFFICIAL_KEY.to_owned() } else { cfg.plugin_keys.get(&source.repo).cloned().unwrap_or_default() },
             };
             self.jobs.retain(|(id, _)| *id != row.id);
             self.jobs.push((row.id.clone(), update::install(ui.ctx(), u, update::How::InPlace)));

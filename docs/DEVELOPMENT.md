@@ -22,6 +22,20 @@ The build script (`crates/sal-app/build.rs`) copies `crates/sal-app/lang/*.toml`
 
 **The plugins are not in this repository.** Each official plugin has a repository of its own: [7-Zip](https://github.com/nocturneop15/RustySalamander-7Zip), [FTP / SFTP](https://github.com/nocturneop15/RustySalamander-FTP), [SCP](https://github.com/nocturneop15/RustySalamander-SCP), [Search](https://github.com/nocturneop15/RustySalamander-Search), [Viewer](https://github.com/nocturneop15/RustySalamander-Viewer) and [Compare](https://github.com/nocturneop15/RustySalamander-Compare) (and LTO Catalog, which isn't official). Each builds on its own, with this repository's shared crates at a release tag; their READMEs say how. `plugins/official.toml` lists them. `tools\get-plugins.ps1` installs their newest releases into `target\debug\plugins` and `target\release\plugins`, so `target\<profile>` is a complete portable installation, and the tests with the real plugins (archives, the viewer's windows, Compare, Search) have them; run it again for newer releases. `tools\stage.ps1 -Fresh` puts them into the release package the same way. Settings → Plugins installs them too.
 
+## Signing
+
+RustySalamander has one signing key ([minisign](https://jedisct1.github.io/minisign/), `winget install jedisct1.minisign`). Its public half is built into the program (`PROJECT_KEY` in `crates/sal-app/src/update.rs`); its secret half is a password-protected file kept by the project's owner, `%USERPROFILE%\.minisign\rustysalamander.key` (public half: `rustysalamander.key.pub` next to it), never in a repository. From 0.9.25-beta the program:
+
+- uses the list of official plugins (`plugins/official.toml`) only with its signature `official.toml.minisig`, only if it isn't older than one it read before (`serial`) and its date (`expires`) hasn't passed; else the copy it kept, while that copy's date lasts;
+- installs and updates the official plugins only from zips with a valid signature (`<zip>.minisig` attached to the release next to the zip), and itself likewise.
+
+So:
+
+- **After any change to `official.toml`**, and at least every six months (its date): `tools\sign.ps1 -Official`, then commit `official.toml` and `official.toml.minisig` together. The test `the_official_list_is_signed` fails while they don't match.
+- **Each release**, the program's or an official plugin's: `tools\sign.ps1 <zip>` and attach the `.minisig` to the release with the zip. A release without it can't be installed by programs from 0.9.25-beta.
+
+If the secret key is lost or may be in other hands: make a new key, put its public half into `PROJECT_KEY`, sign the list and the newest zips with it, and release the program; programs before that release keep trusting the old key.
+
 ## Repository layout
 
 | Path | What it is |

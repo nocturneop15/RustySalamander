@@ -74,8 +74,31 @@ pub const OFFICIAL: &str = "plugins/official.toml";
 pub const MANIFEST: &str = "rustysalamander-plugin.toml";
 
 /// The copy of [`OFFICIAL`] kept in the plugins folder, for when GitHub
-/// can't be reached.
+/// can't be reached (with its signature, [`SIGNATURE`] added to the name).
 pub const OFFICIAL_CACHE: &str = ".official.toml";
+
+/// What a minisign signature adds to the name of the file it signs.
+pub const SIGNATURE: &str = ".minisig";
+
+/// RustySalamander's signing key, the public half (minisign): it signs the
+/// list of official plugins ([`OFFICIAL`]), the release zips of the official
+/// plugins and the program's. Its secret half stays with the project's
+/// owner (docs/DEVELOPMENT.md, Signing).
+pub const PROJECT_KEY: &str = "U0zpgWo7Se1rtMgv9xvn4S2YsQTqYURGacdge4CPIp8S0fHejGnCjO2n";
+
+/// The key official things are checked against: [`PROJECT_KEY`]; in tests
+/// one whose secret half the tests have.
+#[cfg(not(test))]
+pub const OFFICIAL_KEY: &str = PROJECT_KEY;
+#[cfg(test)]
+pub const OFFICIAL_KEY: &str = tests::TEST_KEY;
+
+/// A text and its signature (the text of its `.minisig` file).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Signed {
+    pub text: String,
+    pub sig: String,
+}
 
 /// Where uninstalled plugins wait in the plugins folder, with what they
 /// saved.
@@ -130,6 +153,14 @@ impl Official {
 
 #[derive(serde::Deserialize)]
 struct OfficialList {
+    /// Raised with each change: a list older than one read before is
+    /// refused (someone serving an old list, to keep a fixed plugin out).
+    #[serde(default)]
+    serial: u64,
+    /// The day after which it is no longer trusted (`YYYY-MM-DD`): it is
+    /// signed again before then.
+    #[serde(default)]
+    expires: String,
     #[serde(default)]
     plugin: Vec<Official>,
 }
@@ -142,9 +173,30 @@ pub fn valid_id(id: &str) -> bool {
 
 /// The official plugins in the text of [`OFFICIAL`]; ids that can't be a
 /// folder name are left out.
+#[cfg(test)]
 pub fn parse_official(text: &str) -> Result<Vec<Official>, String> {
     let list: OfficialList = toml::from_str(text).map_err(|e| format!("{OFFICIAL}: {e}"))?;
     Ok(list.plugin.into_iter().filter(|p| valid_id(&p.id)).collect())
+}
+
+/// The official plugins in `list`, if its signature is RustySalamander's
+/// (by `key`), it isn't older than the list with the serial `seen` and its
+/// date hasn't passed on `today` (`YYYY-MM-DD`); with the list's serial.
+pub fn verify_official(list: &Signed, key: &str, seen: u64, today: &str) -> Result<(Vec<Official>, u64), String> {
+    verify_signature(key, list.text.as_bytes(), &list.sig).map_err(|e| format!("the list of official plugins isn't signed by RustySalamander, so it isn't used: {e}"))?;
+    let parsed: OfficialList = toml::from_str(&list.text).map_err(|e| format!("{OFFICIAL}: {e}"))?;
+    if parsed.serial < seen {
+        return Err(format!("the list of official plugins is older than the one read before (number {}, before {seen}), so it isn't used", parsed.serial));
+    }
+    if parsed.expires.len() != 10 || parsed.expires.as_str() < today {
+        return Err(format!("the list of official plugins was valid until {}, so it isn't used", parsed.expires));
+    }
+    Ok((parsed.plugin.into_iter().filter(|p| valid_id(&p.id)).collect(), parsed.serial))
+}
+
+/// Today as `YYYY-MM-DD`, for [`verify_official`].
+pub fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 /// The plugin a repository's [`MANIFEST`] describes; its releases are in
@@ -305,6 +357,9 @@ impl Check {
         let result = Arc::new(Mutex::new(None));
         let (out, ctx) = (result.clone(), ctx.clone());
         std::thread::spawn(move || {
+            // the official plugins' zips are signed by RustySalamander, as the program's are
+            let official = if cfg!(test) { Vec::new() } else { official_cached(crate::plugins::plugins_dir().as_deref(), &mut official_list).0.unwrap_or_default() };
+            let plugins = signed_by_the_project(plugins, &official);
             let r = check(&plugins, &mut |repo| releases(repo));
             crate::debuglog::write(format!("update check: {r:?}"));
             *out.lock().unwrap() = Some(r);
@@ -317,6 +372,17 @@ impl Check {
     pub fn take(&self) -> Option<CheckResult> {
         self.result.lock().unwrap().take()
     }
+}
+
+/// `plugins`, each official one (in `official`, from the same repository)
+/// to be checked against RustySalamander's key.
+pub fn signed_by_the_project(mut plugins: Vec<PluginSource>, official: &[Official]) -> Vec<PluginSource> {
+    for p in &mut plugins {
+        if official.iter().any(|o| o.id == p.id && o.repo().eq_ignore_ascii_case(&p.source.repo)) {
+            p.key = OFFICIAL_KEY.to_owned();
+        }
+    }
+    plugins
 }
 
 /// The release list of a repository, as the GitHub API sends it.
@@ -341,9 +407,11 @@ fn raw_file(repo: &str, path: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// The text of [`OFFICIAL`] on the main branch.
-pub fn official_list() -> Result<String, String> {
-    raw_file(REPO, OFFICIAL)
+/// The text of [`OFFICIAL`] on the main branch, with its signature.
+pub fn official_list() -> Result<Signed, String> {
+    let text = raw_file(REPO, OFFICIAL)?;
+    let sig = raw_file(REPO, &format!("{OFFICIAL}{SIGNATURE}")).map_err(|e| format!("{OFFICIAL}{SIGNATURE}: {e}"))?;
+    Ok(Signed { text, sig })
 }
 
 /// The text of the [`MANIFEST`] of the repository `repo`.
@@ -351,29 +419,42 @@ pub fn manifest(repo: &str) -> Result<String, String> {
     raw_file(repo, MANIFEST).map_err(|e| format!("{MANIFEST}: {e}"))
 }
 
-/// The official plugins: the list `fetch` reads, kept in [`OFFICIAL_CACHE`]
-/// in `plugins`; when it can't be read, the copy kept last time, and
-/// whether that copy is what was used (`true`).
-pub fn official_cached(plugins: Option<&Path>, fetch: &mut dyn FnMut() -> Result<String, String>) -> (Result<Vec<Official>, String>, bool) {
+/// The official plugins: the list `fetch` reads, if signed by
+/// RustySalamander ([`verify_official`]), kept in [`OFFICIAL_CACHE`] in
+/// `plugins` with its signature; when it can't be read or isn't trusted,
+/// the copy kept last time (while its own date lasts), and whether that copy
+/// is what was used (`true`). A list older than the copy is refused.
+pub fn official_cached(plugins: Option<&Path>, fetch: &mut dyn FnMut() -> Result<Signed, String>) -> (Result<Vec<Official>, String>, bool) {
+    let today = today();
     let cache = plugins.map(|p| p.join(OFFICIAL_CACHE));
-    let fetched = fetch().and_then(|text| parse_official(&text).map(|list| (text, list)));
+    let sig_of = |p: &Path| p.with_file_name(format!("{OFFICIAL_CACHE}{SIGNATURE}"));
+    let kept = cache.as_ref().and_then(|c| Some(Signed { text: fs::read_to_string(c).ok()?, sig: fs::read_to_string(sig_of(c)).ok()? }));
+    // the copy's serial: no list older than it is taken (its date doesn't matter for that)
+    let kept_checked = kept.as_ref().map(|k| verify_official(k, OFFICIAL_KEY, 0, "0000-00-00"));
+    let seen = match &kept_checked {
+        Some(Ok((_, serial))) => *serial,
+        _ => 0,
+    };
+    let fetched = fetch().and_then(|list| verify_official(&list, OFFICIAL_KEY, seen, &today).map(|(plugins, _)| (list, plugins)));
     match fetched {
-        Ok((text, list)) => {
+        Ok((list, plugins)) => {
             if let Some(cache) = &cache {
-                // a copy for next time; a write that fails only loses that
-                if fs::read_to_string(cache).ok().as_deref() != Some(text.as_str()) {
-                    let tmp = cache.with_extension("toml.partial");
-                    if fs::write(&tmp, &text).and_then(|()| fs::rename(&tmp, cache)).is_err() {
-                        let _ = fs::remove_file(&tmp);
+                // a copy for next time, the signature first; a write that fails only loses that
+                if kept.as_ref() != Some(&list) {
+                    for (path, text) in [(sig_of(cache), &list.sig), (cache.clone(), &list.text)] {
+                        let tmp = path.with_extension("partial");
+                        if fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, &path)).is_err() {
+                            let _ = fs::remove_file(&tmp);
+                        }
                     }
                 }
             }
-            (Ok(list), false)
+            (Ok(plugins), false)
         }
-        Err(e) => match cache.and_then(|c| fs::read_to_string(c).ok()).map(|t| parse_official(&t)) {
-            Some(Ok(list)) => {
+        Err(e) => match kept.map(|k| verify_official(&k, OFFICIAL_KEY, 0, &today)) {
+            Some(Ok((plugins, _))) => {
                 crate::debuglog::write(format!("the official plugins: {e}; the copy from last time is shown"));
-                (Ok(list), true)
+                (Ok(plugins), true)
             }
             _ => (Err(e), false),
         },
@@ -397,7 +478,8 @@ pub fn check(plugins: &[PluginSource], list: &mut dyn FnMut(&str) -> Result<Stri
             release,
             repo: REPO.into(),
             changelog: "CHANGELOG.md".into(),
-            key: String::new(),
+            // the program's zip is signed by RustySalamander
+            key: OFFICIAL_KEY.to_owned(),
         }),
         Ok(None) => {}
         Err(e) => error = Some(e),
@@ -1805,7 +1887,7 @@ fn http_get(url: &str, _accept: &str, _sink: &mut Sink) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const LIST: &str = r#"[
@@ -1891,6 +1973,9 @@ mod tests {
     fn official_list_manifests_and_repositories() {
         let official = r#"
             # comment
+            serial = 5
+            expires = "2999-12-31"
+
             [[plugin]]
             id = "ftp"
             tag = "ftp-v"
@@ -1915,7 +2000,7 @@ mod tests {
         let (list, cached) = official_cached(Some(&dir), &mut || Err("offline".into()));
         assert_eq!((list, cached), (Err("offline".to_owned()), false));
         // read: kept
-        let (list, cached) = official_cached(Some(&dir), &mut || Ok(official.to_owned()));
+        let (list, cached) = official_cached(Some(&dir), &mut || Ok(signed(official)));
         let list = list.unwrap();
         assert!(!cached);
         assert_eq!(list.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["ftp", "lto"], "an id that can't be a folder is left out");
@@ -1927,10 +2012,36 @@ mod tests {
         let (again, cached) = official_cached(Some(&dir), &mut || Err("offline".into()));
         assert_eq!((again.unwrap(), cached), (list.clone(), true));
         // a list that doesn't read doesn't replace the copy
-        let (bad, _) = official_cached(Some(&dir), &mut || Ok("[[plugin]]\nid = 1".into()));
+        let (bad, _) = official_cached(Some(&dir), &mut || Ok(signed("[[plugin]]\nid = 1")));
         assert_eq!(bad.unwrap(), list);
         assert!(parse_official("[[plugin]]\nid = 1").is_err());
-        assert!(!dir.join(format!("{OFFICIAL_CACHE}.partial")).exists());
+        assert!(!dir.join(format!("{OFFICIAL_CACHE}.partial")).exists() && !dir.join(".official.partial").exists());
+        assert!(dir.join(format!("{OFFICIAL_CACHE}{SIGNATURE}")).is_file(), "the signature kept with it");
+
+        // only a list RustySalamander signed is used; else the copy
+        let other = official.replace("ftp", "evil-ftp");
+        for (why, list_sent) in [
+            ("unsigned", Signed { text: other.clone(), sig: String::new() }),
+            ("another key", Signed { text: other.clone(), sig: TEST_SIGNATURE.into() }),
+            ("changed after signing", Signed { text: other.clone(), sig: sign(official.as_bytes()) }),
+            ("older than the copy", signed(&other.replace("serial = 5", "serial = 4"))),
+            ("past its date", signed(&other.replace("serial = 5", "serial = 6").replace("2999-12-31", "2001-01-01"))),
+            ("no date", signed(&other.replace("expires = \"2999-12-31\"", ""))),
+        ] {
+            let (got, cached) = official_cached(Some(&dir), &mut || Ok(list_sent.clone()));
+            assert_eq!((got.unwrap(), cached), (list.clone(), true), "{why}");
+        }
+        assert!(verify_official(&Signed { text: other.clone(), sig: String::new() }, TEST_KEY, 0, "2026-01-01").unwrap_err().contains("isn't signed by RustySalamander"));
+        assert!(verify_official(&signed(&other.replace("serial = 5", "serial = 4")), TEST_KEY, 5, "2026-01-01").unwrap_err().contains("older"));
+        assert!(verify_official(&signed(&other.replace("2999-12-31", "2001-01-01")), TEST_KEY, 0, "2026-01-01").unwrap_err().contains("valid until 2001-01-01"));
+        // a newer one replaces the copy
+        let (got, cached) = official_cached(Some(&dir), &mut || Ok(signed(&other.replace("serial = 5", "serial = 6"))));
+        assert_eq!((got.unwrap()[0].id.as_str(), cached), ("evil-ftp", false));
+        // a copy past its date isn't used either
+        let expired = official.replace("2999-12-31", "2001-01-01");
+        fs::write(dir.join(OFFICIAL_CACHE), &expired).unwrap();
+        fs::write(dir.join(format!("{OFFICIAL_CACHE}{SIGNATURE}")), sign(expired.as_bytes())).unwrap();
+        assert!(official_cached(Some(&dir), &mut || Err("offline".into())).0.is_err());
 
         // a repository's own plugin
         let m = parse_manifest("id = \"mine\"\nname = { en = \"Mine\" }\nrepo = \"other/repo\"\n", "me/mine").unwrap();
@@ -1966,6 +2077,34 @@ mod tests {
     /// tests: the public key, and a signature of `b"plugin zip"` by it.
     fn test_key() -> (&'static str, &'static str) {
         (TEST_PUBLIC_KEY, TEST_SIGNATURE)
+    }
+
+    /// The public half of the tests' signing key ([`OFFICIAL_KEY`] in tests),
+    /// whose secret half [`sign`] has.
+    pub const TEST_KEY: &str = "RWQBAgMEBQYHCOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs";
+
+    /// A minisign signature of `data` by the tests' key (prehashed, as
+    /// `minisign -S` makes them): the text of a `.minisig` file.
+    pub fn sign(data: &[u8]) -> String {
+        use base64::Engine;
+        use blake2::Digest;
+        use ed25519_dalek::Signer;
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let keynum = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let sig = key.sign(&blake2::Blake2b512::digest(data));
+        let trusted = "timestamp:0\tfile:test";
+        let global = key.sign(&[sig.to_bytes().as_slice(), trusted.as_bytes()].concat());
+        let b64 = base64::engine::general_purpose::STANDARD;
+        format!(
+            "untrusted comment: signature from the tests' key\n{}\ntrusted comment: {trusted}\n{}\n",
+            b64.encode([b"ED".as_slice(), &keynum, &sig.to_bytes()].concat()),
+            b64.encode(global.to_bytes())
+        )
+    }
+
+    /// `text` with the tests' signature of it.
+    pub fn signed(text: &str) -> Signed {
+        Signed { text: text.into(), sig: sign(text.as_bytes()) }
     }
 
     const TEST_PUBLIC_KEY: &str = "RWQfPGVal9H7x50qQhVK3z5H7PRBkujCkLwbTZTYCgHVDzHJHuV1ZlgA";
@@ -2071,6 +2210,39 @@ mod tests {
                 assert_eq!((src.repo.as_str(), src.tag.as_str(), src.changelog.as_str()), (p.repo(), p.tag.as_str(), p.changelog.as_str()), "{}", p.id);
             }
         }
+    }
+
+    /// The list of official plugins in the repository is signed with
+    /// RustySalamander's key (tools\sign.ps1 -Official after every change)
+    /// and still within its date, as programs will read it from GitHub.
+    #[test]
+    fn the_official_list_is_signed() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let list = Signed {
+            text: fs::read_to_string(root.join(OFFICIAL)).unwrap().replace("\r\n", "\n"),
+            sig: fs::read_to_string(root.join(format!("{OFFICIAL}{SIGNATURE}"))).unwrap_or_default(),
+        };
+        let (plugins, serial) = verify_official(&list, PROJECT_KEY, 1, &today()).unwrap_or_else(|e| panic!("{e}: run tools\\sign.ps1 -Official"));
+        assert!(serial >= 1 && plugins.len() >= 6);
+    }
+
+    /// The official plugins' downloads are checked against RustySalamander's
+    /// key, those of the same id from elsewhere aren't; the program's too.
+    #[test]
+    fn official_plugins_are_signed_by_the_project() {
+        let src = |id: &str, repo: &str, key: &str| PluginSource {
+            id: id.into(),
+            name: id.into(),
+            dir: PathBuf::from(id),
+            version: "1.0.0".into(),
+            source: sal_plugin_api::host::Source { repo: repo.into(), tag: format!("{id}-v"), changelog: "CHANGELOG.md".into() },
+            key: key.into(),
+        };
+        let official = parse_official("[[plugin]]\nid = \"ftp\"\nrepo = \"me/RustySalamander-FTP\"\nname = { en = \"FTP\" }\n").unwrap();
+        let got = signed_by_the_project(vec![src("ftp", "ME/RustySalamander-FTP", ""), src("ftp", "evil/ftp", "PINNED"), src("mine", "me/mine", "")], &official);
+        assert_eq!(got.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), [OFFICIAL_KEY, "PINNED", ""]);
+        let r = check(&[], &mut |_| Ok(format!(r#"[{{"tag_name": "v99.0.0", "draft": false, "html_url": "p", "assets": [{{"name": "RustySalamander-99.0.0-win64.zip", "browser_download_url": "x", "size": 2}}]}}]"#)));
+        assert_eq!(r.unwrap().iter().find(|u| u.target == Target::Program).map(|u| u.key.clone()).as_deref(), Some(OFFICIAL_KEY));
     }
 
     /// A plugin release's notes say which program versions it works with.
@@ -2696,7 +2868,7 @@ mod tests {
         let r = newest(&list, "v", "0.0.1", &program_zip).unwrap().expect("a release with a zip");
         assert!(r.asset_size > 1_000_000, "{r:?}");
         // the official plugins, once the list is on the main branch
-        match official_list().and_then(|t| parse_official(&t)) {
+        match official_list().and_then(|t| parse_official(&t.text)) {
             Ok(list) => assert!(list.iter().any(|p| p.id == "viewer"), "{list:?}"),
             Err(e) => eprintln!("the official list can't be read (yet?): {e}"),
         }
