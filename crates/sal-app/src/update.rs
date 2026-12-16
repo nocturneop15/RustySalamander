@@ -2241,7 +2241,7 @@ pub(crate) mod tests {
         let official = parse_official("[[plugin]]\nid = \"ftp\"\nrepo = \"me/RustySalamander-FTP\"\nname = { en = \"FTP\" }\n").unwrap();
         let got = signed_by_the_project(vec![src("ftp", "ME/RustySalamander-FTP", ""), src("ftp", "evil/ftp", "PINNED"), src("mine", "me/mine", "")], &official);
         assert_eq!(got.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), [OFFICIAL_KEY, "PINNED", ""]);
-        let r = check(&[], &mut |_| Ok(format!(r#"[{{"tag_name": "v99.0.0", "draft": false, "html_url": "p", "assets": [{{"name": "RustySalamander-99.0.0-win64.zip", "browser_download_url": "x", "size": 2}}]}}]"#)));
+        let r = check(&[], &mut |_| Ok(r#"[{"tag_name": "v99.0.0", "draft": false, "html_url": "p", "assets": [{"name": "RustySalamander-99.0.0-win64.zip", "browser_download_url": "x", "size": 2}]}]"#.to_owned()));
         assert_eq!(r.unwrap().iter().find(|u| u.target == Target::Program).map(|u| u.key.clone()).as_deref(), Some(OFFICIAL_KEY));
     }
 

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/sal-core", "crates/sal-plugin-api", "crates/sal-ui", "crates/sal-window", "crates/sal-soft", "crates/sal-app", "plugins/example-filelist"]
 
 [workspace.package]
-version = "0.9.24-beta"
+version = "0.9.25-beta"
 edition = "2021"
 # slice::as_chunks
 rust-version = "1.89"

@@ -2324,7 +2324,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "sal-app"
-version = "0.9.24-beta"
+version = "0.9.25-beta"
 dependencies = [
  "base64",
  "blake2",
@@ -2356,7 +2356,7 @@ dependencies = [
 
 [[package]]
 name = "sal-core"
-version = "0.9.24-beta"
+version = "0.9.25-beta"
 dependencies = [
  "encoding_rs",
  "serde",
@@ -2370,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "sal-plugin-api"
-version = "0.9.24-beta"
+version = "0.9.25-beta"
 
 [[package]]
 name = "sal-plugin-filelist"
@@ -2382,7 +2382,7 @@ dependencies = [
 
 [[package]]
 name = "sal-soft"
-version = "0.9.24-beta"
+version = "0.9.25-beta"
 dependencies = [
  "egui",
  "png",
@@ -2390,7 +2390,7 @@ dependencies = [
 
 [[package]]
 name = "sal-ui"
-version = "0.9.24-beta"
+version = "0.9.25-beta"
 dependencies = [
  "ab_glyph",
  "egui",
@@ -2399,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "sal-window"
-version = "0.9.24-beta"
+version = "0.9.25-beta"
 dependencies = [
  "bincode",
  "egui",
