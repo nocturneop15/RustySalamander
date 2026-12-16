@@ -20,7 +20,7 @@ tools\stage.ps1              # the built program alone: target\RustySalamander
 
 The build script (`crates/sal-app/build.rs`) copies `crates/sal-app/lang/*.toml` to `target\<profile>\lang` and gives the exe its icon and version.
 
-**The plugins are not in this repository.** Each official plugin has a repository of its own: [7-Zip](https://github.com/nocturneop15/RustySalamander-7Zip), [FTP / SFTP](https://github.com/nocturneop15/RustySalamander-FTP), [SCP](https://github.com/nocturneop15/RustySalamander-SCP), [Search](https://github.com/nocturneop15/RustySalamander-Search), [Viewer](https://github.com/nocturneop15/RustySalamander-Viewer) and [Compare](https://github.com/nocturneop15/RustySalamander-Compare) (and LTO Catalog, which isn't official). Each builds on its own, with this repository's shared crates at a release tag; their READMEs say how. `plugins/official.toml` lists them. `tools\get-plugins.ps1` installs their newest releases into `target\debug\plugins` and `target\release\plugins`, so `target\<profile>` is a complete portable installation, and the tests with the real plugins (archives, the viewer's windows, Compare, Search) have them; run it again for newer releases. `tools\stage.ps1 -Fresh` puts them into the release package the same way. Settings → Plugins installs them too.
+**The plugins are not in this repository.** Each official plugin has a repository of its own: [7-Zip](https://github.com/nocturneop15/RustySalamander-7Zip), [FTP / SFTP](https://github.com/nocturneop15/RustySalamander-FTP), [SCP](https://github.com/nocturneop15/RustySalamander-SCP), [Search](https://github.com/nocturneop15/RustySalamander-Search), [Viewer](https://github.com/nocturneop15/RustySalamander-Viewer) and [Compare](https://github.com/nocturneop15/RustySalamander-Compare) and [LTO Catalog](https://github.com/nocturneop15/RustySalamander-LTOCatalog) (offered in Settings → Plugins, not packed with the program). Each builds on its own, with this repository's shared crates at a release tag; their READMEs say how. `plugins/official.toml` lists them. `tools\get-plugins.ps1` installs their newest releases into `target\debug\plugins` and `target\release\plugins`, so `target\<profile>` is a complete portable installation, and the tests with the real plugins (archives, the viewer's windows, Compare, Search) have them; run it again for newer releases. `tools\stage.ps1 -Fresh` puts them into the release package the same way. Settings → Plugins installs them too.
 
 ## Signing
 
@@ -117,6 +117,13 @@ The `SAL_DIAG_*` variables exist to check dialogs, focus and menus in the real p
 
 ## Making a release
 
-1. Run `cargo clippy --workspace --all-targets`, `cargo test --workspace` and `cargo build --release`.
-2. Package the program with `tools\stage.ps1 -Out target\dist\RustySalamander-<version>-win64 -Fresh` and zip that folder (the folder itself in the zip). It holds `rustysalamander.exe`, `lang\`, `plugins\` (each plugin with its `lang\` and `CHANGELOG.md`, 7-Zip with `7z.dll` and its licenses), `README.md`, `CHANGELOG.md`, `LICENSE.txt`, `THIRD-PARTY-NOTICES.md`, `MaterialDesignIcons-LICENSE.txt` and `USER-MANUAL.md`; no settings and no build leftovers.
-3. Bump `version` in the root `Cargo.toml`. Bump `sal_plugin_api::abi::VERSION` whenever the plugin interface changed.
+Only the project's owner can release, because it takes RustySalamander's signing key (see Signing above): programs from 0.9.25-beta install an update of the program only from a signed zip. Each release, step by step:
+
+1. Bump `version` in the root `Cargo.toml` and describe the changes at the top of `CHANGELOG.md`. Bump `sal_plugin_api::abi::VERSION` whenever the plugin interface changed.
+2. Run `cargo clippy --workspace --all-targets`, `cargo test --workspace` and `cargo build --release`.
+3. Package the program with `tools\stage.ps1 -Out target\dist\RustySalamander-<version>-win64 -Fresh` and zip that folder (the folder itself in the zip). It holds `rustysalamander.exe`, `lang\`, `plugins\` (the official plugins' newest releases, except those with `bundle = false` in `plugins/official.toml`; each with its `lang\` and `CHANGELOG.md`, 7-Zip with `7z.dll` and its licenses), `README.md`, `CHANGELOG.md`, `LICENSE.txt`, `THIRD-PARTY-NOTICES.md`, `MaterialDesignIcons-LICENSE.txt` and `USER-MANUAL.md`; no settings and no build leftovers.
+4. **Sign the zip: `tools\sign.ps1 target\dist\RustySalamander-<version>-win64.zip`.** minisign asks for the signing key's password; the script writes `<zip>.minisig` and checks it.
+5. **If `plugins/official.toml` changed since it was last signed, or its date is less than a month away: `tools\sign.ps1 -Official`** (password again), and commit `official.toml` with `official.toml.minisig`. The test `the_official_list_is_signed` fails until it's done.
+6. Commit, tag `v<version>`, push, and publish the release with the zip **and its `.minisig`**: `gh release create v<version> <zip> <zip>.minisig --prerelease --title "RustySalamander <version>" --notes-file notes.md`.
+
+A plugin is released from its own repository; its README's Release section says how (it signs with `.\sign.ps1` there).
