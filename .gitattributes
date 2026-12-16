@@ -2,3 +2,6 @@
 * text=auto
 # the 7-Zip source is kept exactly as released
 third_party/** -text
+# the signed list of official plugins: signed as stored, with LF line ends
+plugins/official.toml text eol=lf
+*.minisig -text

@@ -15,6 +15,16 @@
 # - changelog: its changelog in that repository, shown before installing
 # - name, description: as shown in the offer, by language code; English is
 #   used for languages not given
+#
+# The list is signed with RustySalamander's key (official.toml.minisig next
+# to it): programs from 0.9.25-beta use only a list with a valid signature,
+# no older than one they read before (serial) and not past its date
+# (expires), and then install and update the plugins it names only from zips
+# signed with that key. Never edit it without signing it again:
+# `tools\sign.ps1 -Official` raises the serial, sets the date six months
+# ahead and signs it. Programs before 0.9.25-beta ignore all of this.
+serial = 1
+expires = "2027-06-16"
 
 [[plugin]]
 id = "7zip"
