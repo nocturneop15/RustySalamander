@@ -12,7 +12,7 @@ RustySalamander is a file manager of its own, inspired by Altap Salamander, whos
 
 ## 7-Zip (the 7-Zip plugin)
 
-The 7-Zip plugin (`plugins\7zip`) uses `7z.dll`, built unmodified from the 7-Zip 26.05 source in `third_party/7zip-26.05`.
+The 7-Zip plugin (`plugins\7zip`), included in the program's package, uses `7z.dll`, built unmodified from the 7-Zip 26.05 source in the plugin's repository, [RustySalamander-7Zip](https://github.com/nocturneop15/RustySalamander-7Zip) (`third_party/7zip-26.05`).
 
 7-Zip Copyright (C) 1999-2026 Igor Pavlov.
 
@@ -20,7 +20,7 @@ The 7-Zip plugin (`plugins\7zip`) uses `7z.dll`, built unmodified from the 7-Zip
 - The RAR decompression code (`CPP/7zip/Compress/Rar*`) is under the GNU LGPL with the **unRAR license restriction**: it may not be used to re-create the RAR compression algorithm, which is proprietary.
 - A few files are under BSD licenses or in the public domain.
 
-The full terms are in `third_party/7zip-26.05/DOC/License.txt` and `DOC/unRarLicense.txt`, and the build copies both next to `7z.dll` (`plugins\7zip\License.txt`, `plugins\7zip\unRarLicense.txt`). The source of the library is the 7-Zip source in this repository, or <https://www.7-zip.org/>.
+The full terms are in that source's `DOC/License.txt` and `DOC/unRarLicense.txt`, which go next to `7z.dll` (`plugins\7zip\License.txt`, `plugins\7zip\unRarLicense.txt`). The source of the library is the 7-Zip source in RustySalamander-7Zip, or <https://www.7-zip.org/>.
 
 ## unicode-normalization
 

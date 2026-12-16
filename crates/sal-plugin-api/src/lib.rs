@@ -266,7 +266,7 @@ pub struct Updates {
     pub repo: &'static str,
     /// What the tags of the plugin's releases start with (`viewer-v`).
     pub tag: &'static str,
-    /// The changelog's path in the repository (`plugins/viewer/CHANGELOG.md`),
+    /// The changelog's path in the repository (`CHANGELOG.md`),
     /// with a `## <version>` heading per version; empty for none.
     pub changelog: &'static str,
 }

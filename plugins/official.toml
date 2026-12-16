@@ -9,49 +9,57 @@
 #
 # - id: the plugin's id, also its folder in `plugins` (lowercase letters,
 #   digits and `-`)
+# - repo: the repository its releases are in (`owner/name`; programs before
+#   0.9.23-beta don't read it and look in this repository)
 # - tag: what its release tags start with
-# - changelog: its changelog in this repository, shown before installing
+# - changelog: its changelog in that repository, shown before installing
 # - name, description: as shown in the offer, by language code; English is
 #   used for languages not given
 
 [[plugin]]
 id = "7zip"
+repo = "nocturneop15/RustySalamander-7Zip"
 tag = "7zip-v"
-changelog = "plugins/sevenzip/CHANGELOG.md"
+changelog = "CHANGELOG.md"
 name = { en = "7-Zip archives", cs = "Archivy 7-Zip" }
 description = { en = "Opens zip, 7z, rar, tar, gz, iso, cab and other archives as folders, through 7-Zip's library (7z.dll); 7z, zip, tar and wim archives can also be changed.", cs = "Otevírá archivy zip, 7z, rar, tar, gz, iso, cab a další jako složky pomocí knihovny 7-Zip (7z.dll); archivy 7z, zip, tar a wim lze i měnit." }
 
 [[plugin]]
 id = "scp"
+repo = "nocturneop15/RustySalamander-SCP"
 tag = "scp-v"
-changelog = "plugins/scp/CHANGELOG.md"
+changelog = "CHANGELOG.md"
 name = { en = "SCP (SSH servers)", cs = "SCP (servery SSH)" }
 description = { en = "Connects to servers over SSH and works with their files through the SCP protocol.", cs = "Připojuje se k serverům přes SSH a pracuje s jejich soubory protokolem SCP." }
 
 [[plugin]]
 id = "ftp"
+repo = "nocturneop15/RustySalamander-FTP"
 tag = "ftp-v"
-changelog = "plugins/ftp/CHANGELOG.md"
+changelog = "CHANGELOG.md"
 name = { en = "FTP / SFTP", cs = "FTP / SFTP" }
 description = { en = "Connects to FTP, FTPS (FTP with TLS) and SFTP (SSH) servers and works with their files.", cs = "Připojuje se k serverům FTP, FTPS (FTP s TLS) a SFTP (SSH) a pracuje s jejich soubory." }
 
 [[plugin]]
 id = "search"
+repo = "nocturneop15/RustySalamander-Search"
 tag = "search-v"
-changelog = "plugins/search/CHANGELOG.md"
+changelog = "CHANGELOG.md"
 name = { en = "Search", cs = "Hledání" }
 description = { en = "Finds files and folders by name (wildcards or regular expressions) and by the text inside files.", cs = "Hledá soubory a složky podle názvu (masky nebo regulární výrazy) a podle textu v souborech." }
 
 [[plugin]]
 id = "viewer"
+repo = "nocturneop15/RustySalamander-Viewer"
 tag = "viewer-v"
-changelog = "plugins/viewer/CHANGELOG.md"
+changelog = "CHANGELOG.md"
 name = { en = "Viewer", cs = "Prohlížeč" }
 description = { en = "Shows files as text, in the encoding it detects or one you choose, or as hex (F3).", cs = "Zobrazuje soubory jako text v rozpoznaném nebo zvoleném kódování, nebo šestnáctkově (F3)." }
 
 [[plugin]]
 id = "compare"
+repo = "nocturneop15/RustySalamander-Compare"
 tag = "compare-v"
-changelog = "plugins/compare/CHANGELOG.md"
+changelog = "CHANGELOG.md"
 name = { en = "Compare", cs = "Porovnat" }
 description = { en = "Compares two files side by side, or two folders in the two panels, with the differences marked.", cs = "Porovná dva soubory vedle sebe, nebo dvě složky v obou panelech, s vyznačenými rozdíly." }

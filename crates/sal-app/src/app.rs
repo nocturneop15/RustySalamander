@@ -7652,8 +7652,9 @@ mod tests {
         assert_eq!(ui.cursor_name(), "Новая папка 🦎 測試");
     }
 
-    /// The plugins folder the build made in target\<profile> (the 7-Zip
-    /// plugin and its 7z.dll), for the archive tests.
+    /// The plugins folder in target\<profile> with the official plugins
+    /// (`tools\get-plugins.ps1` installs their releases there), for the
+    /// tests with the real plugins.
     fn built_library() -> Option<PathBuf> {
         let dir = std::env::current_exe().ok()?.parent()?.parent()?.join("plugins");
         dir.join("7zip").join("7z.dll").is_file().then_some(dir)
@@ -7670,8 +7671,7 @@ mod tests {
         assert_eq!(found.info.interface, sal_plugin_api::abi::VERSION);
         assert!(semver::Version::parse(&found.info.version).is_ok(), "{}", found.info.version);
         let src = found.info.updates.clone().expect("published");
-        assert_eq!((src.tag.as_str(), src.changelog.as_str()), ("viewer-v", "plugins/viewer/CHANGELOG.md"));
-        assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(&src.changelog).is_file(), "the changelog it names exists");
+        assert_eq!((src.repo.as_str(), src.tag.as_str(), src.changelog.as_str()), ("nocturneop15/RustySalamander-Viewer", "viewer-v", "CHANGELOG.md"));
         // every plugin of the program says its version and where it is published
         for f in p.found.iter().filter(|f| f.info.id != "filelist") {
             assert!(f.info.updates.is_some(), "{}", f.info.id);
@@ -7690,7 +7690,7 @@ mod tests {
     #[test]
     fn viewer_windows() {
         use egui::{Event, Key, RawInput, ViewportId, ViewportInfo};
-        let Some(dir) = built_library() else { panic!("plugins not built") };
+        let Some(dir) = built_library() else { panic!("no plugins in target: tools\\get-plugins.ps1") };
         let mut p = Plugins::scan(Some(&dir));
         p.start(&[]);
         let viewer = p.get("viewer").unwrap_or_else(|| panic!("{:?}", p.errors)).clone();

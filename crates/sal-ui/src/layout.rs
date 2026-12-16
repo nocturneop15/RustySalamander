@@ -295,8 +295,6 @@ mod tests {
             ("sal-app/src/ctxmenu.rs", include_str!("../../sal-app/src/ctxmenu.rs")),
             ("sal-app/src/dialogwin.rs", include_str!("../../sal-app/src/dialogwin.rs")),
             ("sal-window/src/lib.rs", include_str!("../../sal-window/src/lib.rs")),
-            ("plugins/viewer/src/window.rs", include_str!("../../../plugins/viewer/src/window.rs")),
-            ("plugins/compare/src/window.rs", include_str!("../../../plugins/compare/src/window.rs")),
         ];
         // a number right after one of these
         let patterns =
@@ -327,8 +325,6 @@ mod tests {
             ("sal-app/src/plugindlg.rs", include_str!("../../sal-app/src/plugindlg.rs")),
             ("sal-app/src/results.rs", include_str!("../../sal-app/src/results.rs")),
             ("sal-window/src/lib.rs", include_str!("../../sal-window/src/lib.rs")),
-            ("plugins/viewer/src/window.rs", include_str!("../../../plugins/viewer/src/window.rs")),
-            ("plugins/compare/src/window.rs", include_str!("../../../plugins/compare/src/window.rs")),
         ];
         let mut found = Vec::new();
         for (name, text) in sources {

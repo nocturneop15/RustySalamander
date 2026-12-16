@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.24-beta (2026-12-16)
+
+- **Each plugin in a repository of its own:** 7-Zip, FTP / SFTP, SCP, Search, Viewer and Compare are now developed and released in their own repositories ([RustySalamander-7Zip](https://github.com/nocturneop15/RustySalamander-7Zip), [-FTP](https://github.com/nocturneop15/RustySalamander-FTP), [-SCP](https://github.com/nocturneop15/RustySalamander-SCP), [-Search](https://github.com/nocturneop15/RustySalamander-Search), [-Viewer](https://github.com/nocturneop15/RustySalamander-Viewer), [-Compare](https://github.com/nocturneop15/RustySalamander-Compare)), each building on its own, and the program's package takes their newest releases. Settings → Plugins lists them as official from there. Plugins installed before move over with their next update (7-Zip 0.6.2-alpha, FTP / SFTP 0.1.4-alpha, SCP 0.6.3-alpha, Search 0.5.8-alpha, Viewer 0.7.6-alpha, Compare 0.1.13-alpha, which change nothing else), offered by the update check as usual.
+
 ## 0.9.23-beta (2026-12-16)
 
 - **Light theme in light grey:** windows and panels are light grey instead of near white, text fields a lighter grey, buttons a few shades darker; the dark theme is unchanged.

@@ -1,7 +1,9 @@
 # Copies the built program out of Cargo's build folder into a clean folder,
 # laid out like the release package: the program, its languages, the
 # plugins (each with its languages and changelog), the documents and the
-# license files. Nothing of Cargo's (deps, build, *.d, *.dll.a, ...).
+# license files. Nothing of Cargo's (deps, build, *.d, *.dll.a, ...). The
+# release package gets the official plugins' releases from their own
+# repositories (tools\get-plugins.ps1).
 #
 #   tools\stage.ps1                    target\RustySalamander, to run and test
 #   tools\stage.ps1 -Out <dir> -Fresh  an empty folder first: the release
@@ -38,17 +40,18 @@ Put "$root\LICENSE" "$Out\LICENSE.txt"
 Put "$root\docs\USER-MANUAL.md" "$Out\USER-MANUAL.md"
 Put "$root\crates\sal-ui\fonts\materialdesignicons-LICENSE.txt" "$Out\MaterialDesignIcons-LICENSE.txt"
 
-# the plugins the build installed (target\<profile>\plugins\<id>), with the
-# changelog from their source folder (plugins\<source>)
-$sources = @{ "7zip" = "sevenzip" }
-foreach ($dir in Get-ChildItem "$built\plugins" -Directory) {
-    $id = $dir.Name
-    $dst = "$Out\plugins\$id"
-    # the plugin's own files: its library, 7z.dll and its licenses
-    foreach ($f in Get-ChildItem $dir.FullName -File | Where-Object { $_.Extension -in ".spl", ".dll", ".txt" }) { Put $f.FullName "$dst\$($f.Name)" }
-    Get-ChildItem "$($dir.FullName)\lang\*.toml" -ErrorAction SilentlyContinue | ForEach-Object { Put $_.FullName "$dst\lang\$($_.Name)" }
-    $src = if ($sources.ContainsKey($id)) { $sources[$id] } else { $id }
-    if (Test-Path "$root\plugins\$src\CHANGELOG.md") { Put "$root\plugins\$src\CHANGELOG.md" "$dst\CHANGELOG.md" }
+# the plugins: for the release package (-Fresh) the official ones, their
+# newest releases (tools\get-plugins.ps1); for a test folder those in
+# target\<profile>\plugins (get-plugins.ps1 installs them there)
+if ($Fresh) {
+    & "$PSScriptRoot\get-plugins.ps1" -Dest $Out | Out-Host
+} else {
+    foreach ($dir in Get-ChildItem "$built\plugins" -Directory -ErrorAction SilentlyContinue) {
+        $dst = "$Out\plugins\$($dir.Name)"
+        # the plugin's own files: its library, 7z.dll, licenses and changelog, not what it saved
+        foreach ($f in Get-ChildItem $dir.FullName -File | Where-Object { $_.Extension -in ".spl", ".dll", ".txt", ".md", ".exe" }) { Put $f.FullName "$dst\$($f.Name)" }
+        Get-ChildItem "$($dir.FullName)\lang\*.toml" -ErrorAction SilentlyContinue | ForEach-Object { Put $_.FullName "$dst\lang\$($_.Name)" }
+    }
 }
 
 # a new test folder starts with the settings of the build folder

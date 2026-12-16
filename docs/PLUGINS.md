@@ -2,13 +2,13 @@
 
 This guide is for developers who want to extend RustySalamander. It covers what a plugin is, how the program finds and calls it, and how to build, translate, test and ship one.
 
-Three plugins in this repository serve as references:
+These plugins serve as references; the example is in this repository, the others each in a repository of its own:
 
 - **`plugins/example-filelist`**: a small, complete example (about 200 lines with its test). It shows `*.filelist` text files (one path per line) as folders. Read it next to this guide.
-- **`plugins/sevenzip`**: the 7-Zip archive plugin, a real-world plugin that drives a third-party library (`7z.dll`), and streams files straight out of archives when they are dragged out of the window.
-- **`plugins/scp`**: the SCP plugin. It adds a command to the Plugins menu, asks for the server and password in a form, and shows the server's files in a panel as a *connection*; dragged out of the window, files are read from the server only as they are copied.
-- **`plugins/viewer`**: the Viewer plugin, the F3 viewer. It registers as the viewer of every file (`openers`, `open_file`) and shows files in windows of its own, on a thread of its own.
-- **`plugins/search`**: the search plugin. Its form starts a search in the background; the program shows the results in a results window while they come in (`Reply::Results`), and they are a connection too, browsed in a panel as a virtual folder of real files (`real_path`).
+- **[RustySalamander-7Zip](https://github.com/nocturneop15/RustySalamander-7Zip)**: the 7-Zip archive plugin, a real-world plugin that drives a third-party library (`7z.dll`), and streams files straight out of archives when they are dragged out of the window.
+- **[RustySalamander-SCP](https://github.com/nocturneop15/RustySalamander-SCP)**: the SCP plugin. It adds a command to the Plugins menu, asks for the server and password in a form, and shows the server's files in a panel as a *connection*; dragged out of the window, files are read from the server only as they are copied.
+- **[RustySalamander-Viewer](https://github.com/nocturneop15/RustySalamander-Viewer)**: the Viewer plugin, the F3 viewer. It registers as the viewer of every file (`openers`, `open_file`) and shows files in windows of its own, on a thread of its own.
+- **[RustySalamander-Search](https://github.com/nocturneop15/RustySalamander-Search)**: the search plugin. Its form starts a search in the background; the program shows the results in a results window while they come in (`Reply::Results`), and they are a connection too, browsed in a panel as a virtual folder of real files (`real_path`).
 
 The API reference is the rustdoc of `crates/sal-plugin-api`. To open it, run `cargo doc -p sal-plugin-api --open`.
 
@@ -393,7 +393,7 @@ A plugin has its **own version** (`Plugin::VERSION`), apart from the program's, 
 
 - **`repo`**: the GitHub repository, `owner/name`. The plugins in this repository use `nocturneop15/RustySalamander`; a plugin in a repository of its own names that one.
 - **`tag`**: what the tags of the plugin's releases start with, followed by the version: `viewer-v` → `viewer-v0.6.0`. The program's own releases are `v<version>`.
-- **`changelog`**: the changelog's path in the repository (`plugins/viewer/CHANGELOG.md`). The update window shows the sections between the installed version and the new one, read at the release's tag.
+- **`changelog`**: the changelog's path in the repository (`CHANGELOG.md`). The update window shows the sections between the installed version and the new one, read at the release's tag.
 
 **Program versions:** a plugin built for a newer interface (`stream` came with interface 8) loads only in programs that have it; the program skips it otherwise and says why. A plugin that needs something only newer programs have sets `Plugin::PROGRAM_MIN` (`"0.7.0"`), and one that is being phased out sets `Plugin::PROGRAM_MAX`, the newest program it works with, itself included. Empty, the default, means no limit. A program outside the range doesn't load the plugin and lists it in Settings with the reason ("needs RustySalamander 0.7.0 or later (this is 0.6.0-alpha)"). Versions compare as semantic versions, so `0.7.0-alpha` comes before `0.7.0`.
 
@@ -505,7 +505,7 @@ Test with names outside the ASCII range (`složka 日本\soubor 🦎.txt`), larg
 - **Toolchain:** the program is built with the `x86_64-pc-windows-gnu` Rust toolchain. A plugin can use the GNU or the MSVC toolchain, because only the C interface is shared, but it must be **64-bit**.
 - **Debug or release:** both work with either build of the program.
 - **Install:** copy the DLL as `plugins\<name>\<name>.spl`, with any libraries it needs and its `lang` folder. The program also loads loose `plugins\*.spl` files, but a folder per plugin keeps dependencies apart.
-- **Inside this repository:** `crates/sal-app/build.rs` builds the plugins and installs them into `target\<profile>\plugins\<folder>`. To ship a new plugin with the program, add a similar step there. The example plugin is deliberately not installed.
+- **A repository of its own:** each official plugin is one (see their READMEs for the build, `package.ps1` for the zip and `.github/workflows/build.yml` for the automatic build); copy that layout for a new one. It depends on this repository's shared crates at a release tag. A plugin becomes official when it is listed in `plugins/official.toml`, and the program's release package takes its newest release (`tools\get-plugins.ps1`). The example plugin is deliberately not installed.
 - **Releasing a plugin on its own:** raise `version` in its `Cargo.toml`, add the section to its `CHANGELOG.md`, and publish a release tagged `<tag><version>` with the zip `<id>-<version>-api<interface>.zip` (see [Versions and updates](#versions-and-updates)).
 - **Licensing:** RustySalamander is GPL-2.0-or-later. A plugin is loaded into the program's process; take that into account when choosing its license. Ship the licenses of the libraries you bundle; the 7-Zip plugin includes 7-Zip's.
 

@@ -1,6 +1,12 @@
 # FTP / SFTP plugin: changelog
 
-The plugin's own versions, apart from the program's. Releases are tagged `ftp-v<version>` in the RustySalamander repository.
+> **Moved:** this plugin lives in its own repository now, [RustySalamander-FTP](https://github.com/nocturneop15/RustySalamander-FTP), with this changelog. The copy here stays only for programs that update to the release which moves an installed copy over; it is not updated any more.
+
+The plugin's own versions, apart from the program's. Releases are tagged `ftp-v<version>` in this repository, RustySalamander-FTP (before 0.1.4-alpha, in the RustySalamander repository).
+
+## 0.1.4-alpha (2026-12-16)
+
+- **Released from its own repository:** the plugin now lives in [RustySalamander-FTP](https://github.com/nocturneop15/RustySalamander-FTP), and its updates come from there; this release is the bridge that moves an installed copy over. Nothing else changed.
 
 ## 0.1.3-alpha (2026-12-15)
 

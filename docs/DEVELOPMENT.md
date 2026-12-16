@@ -12,19 +12,15 @@ How to build, test and change the program. For writing plugins, see [PLUGINS.md]
 cargo build                  # debug build: target\debug\rustysalamander.exe (with a console for logs)
 cargo build --release        # release build: target\release\…, no console window
 cargo test --workspace       # all tests
+tools\get-plugins.ps1        # the official plugins into target\debug\plugins and target\release\plugins
 tools\stage.ps1              # the built program alone: target\RustySalamander
 ```
 
 `target\release` is Cargo's folder, full of its build cache. `tools\stage.ps1` copies just the program into `target\RustySalamander`, laid out like the release package (program, `lang`, plugins with their languages and changelogs, documents, licenses); run and test it from there. What the program saves there (`config.toml`, `known_hosts`, debug logs) stays from one build to the next.
 
-The first build of `sal-app` compiles `7z.dll` from `third_party/7zip-26.05` with `mingw32-make` (a few minutes), and every build after that reuses it. The build script (`crates/sal-app/build.rs`) then:
+The build script (`crates/sal-app/build.rs`) copies `crates/sal-app/lang/*.toml` to `target\<profile>\lang` and gives the exe its icon and version.
 
-- copies `crates/sal-app/lang/*.toml` to `target\<profile>\lang`;
-- builds the 7-Zip plugin with a nested `cargo build` in `target\plugins-build`;
-- installs the plugin into `target\<profile>\plugins\7zip`, together with its `lang` folder, `7z.dll` and 7-Zip's license files;
-- builds the SCP plugin the same way and installs it into `target\<profile>\plugins\scp`.
-
-So `target\<profile>` is a complete portable installation.
+**The plugins are not in this repository.** Each official plugin has a repository of its own: [7-Zip](https://github.com/nocturneop15/RustySalamander-7Zip), [FTP / SFTP](https://github.com/nocturneop15/RustySalamander-FTP), [SCP](https://github.com/nocturneop15/RustySalamander-SCP), [Search](https://github.com/nocturneop15/RustySalamander-Search), [Viewer](https://github.com/nocturneop15/RustySalamander-Viewer) and [Compare](https://github.com/nocturneop15/RustySalamander-Compare) (and LTO Catalog, which isn't official). Each builds on its own, with this repository's shared crates at a release tag; their READMEs say how. `plugins/official.toml` lists them. `tools\get-plugins.ps1` installs their newest releases into `target\debug\plugins` and `target\release\plugins`, so `target\<profile>` is a complete portable installation, and the tests with the real plugins (archives, the viewer's windows, Compare, Search) have them; run it again for newer releases. `tools\stage.ps1 -Fresh` puts them into the release package the same way. Settings → Plugins installs them too.
 
 ## Repository layout
 
@@ -33,10 +29,10 @@ So `target\<profile>` is a complete portable installation.
 | `crates/sal-core` | Everything that needs no window: listing, sorting, masks, quick search, file operations, drives, encodings, configuration. Unit-tested. |
 | `crates/sal-app` | The GUI (egui/eframe): main window, panels, dialogs, worker, viewer, plugin host. Most features are covered by headless UI tests in `app.rs`. |
 | `crates/sal-plugin-api` | The interface between the program and plugin DLLs. Documented for plugin authors (`cargo doc -p sal-plugin-api --open`). |
-| `plugins/sevenzip` | The 7-Zip plugin. |
-| `plugins/scp` | The SCP plugin: SSH servers in a panel. |
+| `plugins/official.toml` | The official plugins and their repositories, which the program reads from GitHub. |
+| `plugins/<plugin>/CHANGELOG.md` | Kept only for programs that update to the release which moved each plugin to its own repository. |
 | `plugins/example-filelist` | The example plugin for [PLUGINS.md](PLUGINS.md). It is built and tested, but not installed. |
-| `third_party/7zip-26.05` | Unmodified 7-Zip source; only `CPP/7zip/Bundles/Format7zF` is built. |
+| `third_party/epaint` | egui's epaint 0.29.1 with the program's text drawing (THIRD-PARTY-NOTICES.md). |
 | `docs/` | This guide, the plugin guide and the analysis of the original program. |
 
 ## Tests
@@ -45,8 +41,9 @@ So `target\<profile>` is a complete portable installation.
 
 - **unit tests** in `sal-core`, `sal-plugin-api` and the plugins;
 - **headless UI tests** in `crates/sal-app/src/app.rs`. They drive the real app with real egui frames and key events, but without an OS window, against temporary folders. A typical test presses F5, types a target, presses Enter, waits for the job and checks the files on disk.
-- **archive tests**, which use the plugin and `7z.dll` the build installed into `target\debug\plugins`. Without MinGW they are skipped with a message.
-- **the SCP plugin against a real SSH server**: the test starts a small russh server on `127.0.0.1` that runs each command through Git for Windows' bash (`C:\Program Files\Git\usr\bin`, which has `ls`, `scp`, `rm`, …). Keys are made with Git's `ssh-keygen`. Without Git for Windows it is skipped.
+- **tests with the real plugins** (archives through 7-Zip, the viewer's windows, Compare, Search), which use the releases `tools\get-plugins.ps1` installed into `target\debug\plugins`. Without them most are skipped; `viewer_windows` fails, saying to run it.
+
+The plugins' own tests (the SCP plugin against a real SSH server, FTP, the viewer, …) are in their repositories.
 
 Rules the tests keep, and new tests must keep too:
 

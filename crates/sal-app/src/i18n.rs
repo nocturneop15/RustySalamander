@@ -397,7 +397,11 @@ mod tests {
     /// A plugin's texts come from its own language files.
     #[test]
     fn plugin_texts_from_their_folder() {
-        let (_, lang) = source_sets().into_iter().find(|(s, _)| s.ends_with("sevenzip/src") || s.ends_with("sevenzip\\src")).expect("the 7-Zip plugin");
+        // a plugin's lang folder, as the 7-Zip plugin has it
+        let t = tempfile::tempdir().unwrap();
+        let lang = t.path().join("lang");
+        std::fs::create_dir(&lang).unwrap();
+        std::fs::write(lang.join("cs.toml"), "[language]\ncode = \"cs\"\nname = \"Čeština\"\nplural = \"cs\"\n\n[strings]\n\"7-Zip archives\" = \"Archivy 7-Zip\"\n").unwrap();
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lang");
         set_current(load_in(Some(&source), "cs"));
         assert_eq!(tr_from(&lang, "7-Zip archives"), "Archivy 7-Zip");

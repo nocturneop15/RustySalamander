@@ -52,7 +52,7 @@ crates/sal-app    GUI (egui/eframe)
   update.rs       updates of the program and of the plugins from GitHub, changelogs
   exe_icon.rs     keeps res/rustysalamander.ico (the exe's icon) the same as the window icon
   res/            the exe's icon
-  build.rs        copies the languages, builds the plugins into target\<profile>\plugins, gives the exe its icon and version
+  build.rs        copies the languages, gives the exe its icon and version
 crates/sal-ui     what the program's and the plugins' windows share: fonts (Unicode fallback), scroll bars,
                   the accent color, spacing and alignment (layout.rs), the Material Design Icons (mdi.rs)
                   and the window icons drawn from them (icon.rs)
@@ -62,46 +62,31 @@ crates/sal-plugin-api   what the program and plugins share (no GUI)
   abi.rs          the C interface between the program and a plugin DLL
   export.rs       the plugin's side: export_plugin!, tr / trf through the program
   host.rs         the program's side: a plugin DLL wrapped back into a FolderPlugin
-plugins/sevenzip  the 7-Zip plugin, a DLL of its own (plugins\7zip\7zip.spl)
-  lib.rs          the plugin (formats, list / extract / add / delete / rename)
-  library.rs      7z.dll in-process: interfaces, streams, callbacks
-  lang/*.toml     the plugin's own texts: en.toml, cs.toml (copied to plugins\7zip\lang)
-plugins/scp       the SCP plugin (plugins\scp\scp.spl): SSH servers in a panel
-  lib.rs          the plugin: the Plugins menu command, forms, file operations
-  ssh.rs          the SSH connection (russh): host keys, sign-in, the SCP protocol
-  remote.rs       server paths, shell quoting, reading ls output
-plugins/ftp       the FTP / SFTP plugin (plugins\ftp\ftp.spl): FTP, FTPS and SFTP servers in a panel
-  lib.rs          the plugin: the form, signing in, walking folders, the file operations
-  remote.rs       what the protocols share (Remote), server paths, reading MLSD and LIST
-  sftp.rs         SFTP over SSH (russh, russh-sftp): host keys, sign-in
-  ftp.rs          FTP and FTPS (suppaftp, rustls): a few connections per server, certificates
-plugins/search    the search plugin (plugins\search\search.spl): Find files, results windows
-plugins/viewer    the Viewer plugin (plugins\viewer\viewer.spl): F3 text/hex viewer in windows of its own
-plugins/compare   the Compare plugin (plugins\compare\compare.spl): files side by side, folders in both panels
-  doc.rs          a file as text in an encoding, or as hex
-  find.rs         finding text: any case or matching case, * and ? wildcards
-  window.rs       the viewer windows with the find bar, on a thread and event loop of the plugin's own
-plugins/*/CHANGELOG.md   each plugin's own changelog (its own versions)
+plugins/official.toml      the official plugins, each in a repository of its own (below)
 plugins/example-filelist   a small example plugin for plugin authors (not installed)
-tools/            subset-mdi.py: cuts the icon font down to the icons in use
+tools/            get-plugins.ps1: installs the official plugins' releases; stage.ps1: the release package;
+                  subset-mdi.py: cuts the icon font down to the icons in use
 docs/             plugin guide, development guide, analysis of the original
-third_party/7zip-26.05/   7-Zip source (LGPL): built into 7z.dll
+third_party/epaint/       egui's epaint with the program's text drawing
 ```
+
+The official plugins each have a repository of their own, which builds on its own: [7-Zip](https://github.com/nocturneop15/RustySalamander-7Zip), [FTP / SFTP](https://github.com/nocturneop15/RustySalamander-FTP), [SCP](https://github.com/nocturneop15/RustySalamander-SCP), [Search](https://github.com/nocturneop15/RustySalamander-Search), [Viewer](https://github.com/nocturneop15/RustySalamander-Viewer) and [Compare](https://github.com/nocturneop15/RustySalamander-Compare). The program's package includes their newest releases; Settings → Plugins installs and updates them.
 
 ## Building
 
 The project uses the `x86_64-pc-windows-gnu` Rust toolchain with MinGW-w64, so Visual Studio isn't needed. You need:
 
 - **Rust** 1.89 or newer via [rustup](https://rustup.rs/), with the GNU toolchain: `rustup default stable-x86_64-pc-windows-gnu`.
-- **MinGW-w64** (gcc, g++, `mingw32-make`), for example [WinLibs](https://winlibs.com/) (`winget install BrechtSanders.WinLibs.POSIX.UCRT`). It links the program and builds 7-Zip's `7z.dll`. Without it the program still builds, but without the 7-Zip plugin's library.
+- **MinGW-w64** (gcc, `windres`), for example [WinLibs](https://winlibs.com/) (`winget install BrechtSanders.WinLibs.POSIX.UCRT`). It links the program and gives the exe its icon.
 
 ```powershell
 . .\env.ps1                 # puts cargo + the WinLibs MinGW on PATH for this shell
-cargo test --workspace      # core, plugin interface, plugins, headless UI
-cargo build --release       # target\release\rustysalamander.exe, plus lang\ and plugins\ next to it
+tools\get-plugins.ps1       # the official plugins' releases into target\debug\plugins and target\release\plugins
+cargo test --workspace      # core, plugin interface, headless UI, with the real plugins
+cargo build --release       # target\release\rustysalamander.exe, plus lang\ next to it
 ```
 
-The first build compiles `7z.dll` from source, which takes a few minutes; later builds reuse it. Run the program with optional start directories: `rustysalamander.exe [left] [right]`. More in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+The plugins are built in their own repositories; `get-plugins.ps1` needs an internet connection. Run the program with optional start directories: `rustysalamander.exe [left] [right]`. More in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Keyboard
 

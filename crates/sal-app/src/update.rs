@@ -2044,8 +2044,10 @@ mod tests {
         assert_eq!(fs::read_to_string(new.join("data").join("last.toml")).unwrap(), "saved too");
     }
 
-    /// The official list in the repository reads, and names every plugin
-    /// published from here, with its tag and changelog as the plugin says.
+    /// The official list in the repository reads, and names every official
+    /// plugin, each in a repository of its own with its tag and changelog;
+    /// those installed in target\<profile>\plugins (`tools\get-plugins.ps1`)
+    /// say the same of themselves.
     #[test]
     fn the_official_list_matches_the_plugins() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -2055,12 +2057,19 @@ mod tests {
         assert_eq!(ids, ["7zip", "compare", "ftp", "scp", "search", "viewer"]);
         for p in &list {
             assert_eq!(p.tag, format!("{}-v", p.id));
-            assert!(root.join(&p.changelog).is_file(), "{}", p.changelog);
+            assert!(p.repo.starts_with("nocturneop15/RustySalamander-"), "{}: {}", p.id, p.repo);
+            assert_eq!(p.changelog, "CHANGELOG.md", "{}", p.id);
             assert!(!in_language(&p.name, "en").is_empty() && !in_language(&p.description, "en").is_empty(), "{}", p.id);
             assert!(p.name.contains_key("cs") && p.description.contains_key("cs"), "{} in Czech", p.id);
-            // the plugin's own source says the same
-            let src = fs::read_to_string(root.join(p.changelog.replace("CHANGELOG.md", "src/lib.rs"))).unwrap();
-            assert!(src.contains(&format!("tag: \"{}\", changelog: \"{}\"", p.tag, p.changelog)), "{}", p.id);
+        }
+        let Some(dir) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.join("plugins"))) else { return };
+        for f in crate::plugins::Plugins::scan(Some(&dir)).found.iter() {
+            let Some(p) = list.iter().find(|p| p.id == f.info.id) else { continue };
+            let Some(src) = f.info.updates.as_ref() else { continue };
+            // a plugin released before its repository of its own still names this one
+            if src.repo != REPO {
+                assert_eq!((src.repo.as_str(), src.tag.as_str(), src.changelog.as_str()), (p.repo(), p.tag.as_str(), p.changelog.as_str()), "{}", p.id);
+            }
         }
     }
 
