@@ -526,7 +526,7 @@ Test with names outside the ASCII range (`složka 日本\soubor 🦎.txt`), larg
 `export_plugin!` generates the C interface from the traits, so Rust plugins never need to see it. It is documented in `sal_plugin_api::abi` for the curious and for plugins written in other languages:
 
 - The DLL exports `const Descriptor *rustysalamander_plugin(void)`. The descriptor holds the interface version, id, name, description, a `start` function, and a table of functions (`VTable`) that each take the pointer `start` returned.
-- Strings are UTF-8 pointer and length pairs (`Str`); paths are UTF-16 pointer and length pairs (`Wide`). Neither is NUL-terminated, and both are borrowed for one call only.
+- Strings are UTF-8 pointer and length pairs (`Str`; send valid UTF-8: other bytes are replaced with `U+FFFD`, and the item can't be found by that name again); paths are UTF-16 pointer and length pairs (`Wide`). Neither is NUL-terminated, and both are borrowed for one call only.
 - Strings and lists travel back through callbacks (`StrOut`, `ItemOut`) into memory owned by the caller, so each side frees only what it allocated.
 - Functions that can fail return `0` or an error code (`ERR_*`) and send a message to the `error` callback.
 

@@ -81,7 +81,8 @@ impl Str {
         Str { ptr: s.as_ptr(), len: s.len() }
     }
 
-    /// The text; invalid UTF-8 reads as U+FFFD.
+    /// The text; one that isn't valid UTF-8 reads as a single U+FFFD (see
+    /// [`Str::lossy`]).
     ///
     /// # Safety
     /// `ptr` and `len` must describe valid memory for the lifetime used.
@@ -91,6 +92,18 @@ impl Str {
         }
         let bytes = std::slice::from_raw_parts(self.ptr, self.len);
         std::str::from_utf8(bytes).unwrap_or("\u{FFFD}")
+    }
+
+    /// The text; each part that isn't valid UTF-8 reads as U+FFFD, the rest
+    /// stays. For what the other side sends (it may not be written in Rust).
+    ///
+    /// # Safety
+    /// As [`Str::get`].
+    pub unsafe fn lossy<'a>(self) -> std::borrow::Cow<'a, str> {
+        if self.len == 0 {
+            return "".into();
+        }
+        String::from_utf8_lossy(std::slice::from_raw_parts(self.ptr, self.len))
     }
 }
 
@@ -140,7 +153,7 @@ pub struct StrOut {
 
 /// The [`StrOut`] receiver behind [`StrOut::new`].
 unsafe extern "C" fn put_string(ctx: *mut c_void, s: Str) {
-    *(ctx as *mut String) = s.get().to_owned();
+    *(ctx as *mut String) = s.lossy().into_owned();
 }
 
 impl StrOut {

@@ -158,7 +158,7 @@ fn with_progress<R>(progress: &mut Progress, f: impl FnOnce(*const ProgressFn) -
 /// [`SinkFn::begin`]: the caller's [`Sink`].
 unsafe extern "C" fn sink_begin(ctx: *mut c_void, inner: Str, size: u64) -> bool {
     let s = &mut *(ctx as *mut &mut dyn Sink);
-    s.begin(inner.get(), size)
+    s.begin(&inner.lossy(), size)
 }
 
 /// [`SinkFn::write`]: the caller's [`Sink`].
@@ -171,7 +171,7 @@ unsafe extern "C" fn sink_write(ctx: *mut c_void, data: *const u8, len: usize) -
 unsafe extern "C" fn put_item(ctx: *mut c_void, raw: *const RawItem) {
     let items = &mut *(ctx as *mut Vec<Item>);
     let r = &*raw;
-    items.push(Item { path: r.path.get().to_owned(), dir: r.dir, size: r.size, modified: from_filetime(r.modified), attrs: r.attrs, index: r.has_index.then_some(r.index) });
+    items.push(Item { path: r.path.lossy().into_owned(), dir: r.dir, size: r.size, modified: from_filetime(r.modified), attrs: r.attrs, index: r.has_index.then_some(r.index) });
 }
 
 impl FolderPlugin for Remote {
@@ -339,6 +339,23 @@ mod tests {
     use super::*;
     use crate::{trf, Plugin};
     use std::sync::Mutex;
+
+    /// Text in another encoding from a plugin not written in Rust: only the
+    /// bytes that aren't UTF-8 are replaced, not the whole name.
+    #[test]
+    fn invalid_text_keeps_its_valid_parts() {
+        let latin = b"slo\xBEka\\a.txt";
+        let s = Str { ptr: latin.as_ptr(), len: latin.len() };
+        let raw = crate::abi::RawItem { path: s, dir: false, size: 1, modified: 0, attrs: 0, has_index: false, index: 0 };
+        let mut items: Vec<Item> = Vec::new();
+        let mut text = String::new();
+        unsafe {
+            put_item(&mut items as *mut Vec<Item> as *mut c_void, &raw);
+            let out = StrOut::new(&mut text);
+            (out.put)(out.ctx, s);
+        }
+        assert_eq!((items[0].path.as_str(), text.as_str()), ("slo\u{FFFD}ka\\a.txt", "slo\u{FFFD}ka\\a.txt"));
+    }
 
     /// A plugin for `.mem` files kept in memory; adding "boom" panics.
     struct Mem {
