@@ -103,8 +103,33 @@ pub fn detect(bytes: &[u8]) -> (TextEncoding, usize) {
     match std::str::from_utf8(bytes) {
         Ok(_) => (TextEncoding::Utf8, 0),
         Err(e) if e.error_len().is_none() => (TextEncoding::Utf8, 0),
-        Err(_) => (TextEncoding::Legacy(system_legacy_encoding()), 0),
+        Err(_) => (utf16_by_breaks(sample).unwrap_or(TextEncoding::Legacy(system_legacy_encoding())), 0),
     }
+}
+
+/// UTF-16 without a BOM and with few zero bytes (Chinese, Japanese…), told
+/// by its line breaks and spaces: they have a zero byte, always on the same
+/// side, which text in an older encoding hasn't. `None` when there are none,
+/// or something in it that text doesn't have.
+fn utf16_by_breaks(sample: &[u8]) -> Option<TextEncoding> {
+    if sample.len() < 16 {
+        return None;
+    }
+    let is_break = |u: u16| matches!(u, 0x09 | 0x0A | 0x0D | 0x20);
+    let is_text = |c: char| match c as u32 {
+        0x09 | 0x0A | 0x0C | 0x0D => true,
+        // control characters, private use, not characters
+        0..=0x1F | 0x7F..=0x9F | 0xE000..=0xF8FF | 0xFFF0..=0xFFFF => false,
+        _ => true,
+    };
+    [(TextEncoding::Utf16Le, u16::from_le_bytes as fn([u8; 2]) -> u16), (TextEncoding::Utf16Be, u16::from_be_bytes)].into_iter().find_map(|(enc, unit)| {
+        let mut units: Vec<u16> = sample.chunks_exact(2).map(|c| unit([c[0], c[1]])).collect();
+        if units.last().is_some_and(|u| (0xD800..0xDC00).contains(u)) {
+            units.pop(); // a pair cut at the end of the sample
+        }
+        let breaks = units.iter().any(|&u| is_break(u)) && !units.iter().any(|&u| is_break(u.swap_bytes()));
+        (breaks && char::decode_utf16(units).all(|c| c.is_ok_and(is_text))).then_some(enc)
+    })
 }
 
 /// `bytes` as text in `enc`; bytes that aren't valid become U+FFFD.
@@ -230,6 +255,35 @@ pub fn format_thousands(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UTF-16 without a BOM and with hardly any ASCII; and what must not be
+    /// taken for it.
+    #[test]
+    fn detects_utf16_by_its_line_breaks() {
+        let texts = ["漢字仮名交じり文\r\n一二三\r\n".repeat(400), "第一章　一\n中文 文本😀".into(), "안녕하세요 세계 한국어\n".into()];
+        for s in &texts {
+            let le: Vec<u8> = s.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let be: Vec<u8> = s.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            assert_eq!(decode_auto(&le), (s.clone(), TextEncoding::Utf16Le));
+            assert_eq!(decode_auto(&be), (s.clone(), TextEncoding::Utf16Be));
+            // the same text as UTF-8 and in older encodings, of any length
+            assert_eq!(decode_auto(s.as_bytes()).1, TextEncoding::Utf8);
+        }
+        for enc in [encoding_rs::SHIFT_JIS, encoding_rs::GBK, encoding_rs::EUC_KR, encoding_rs::BIG5, encoding_rs::WINDOWS_1250, encoding_rs::WINDOWS_1251] {
+            for s in ["漢字 仮名\r\n", "简体 中文\n", "한국어 세계\n", "Příliš žluťoučký kůň\r\n", "Привет, мир\n"] {
+                for n in [1, 7, 500] {
+                    let text = s.repeat(n);
+                    let b = enc.encode(&text).0;
+                    assert!(!matches!(detect(&b).0, TextEncoding::Utf16Le | TextEncoding::Utf16Be), "{} {s:?}", enc.name());
+                }
+            }
+        }
+        // binary: every byte value, small numbers, a program's start
+        let numbers: Vec<u8> = (0..2000u16).flat_map(|n| (n * 31).to_le_bytes()).collect();
+        for b in [(0..=255u8).cycle().take(4096).collect::<Vec<_>>(), numbers, b"MZ\x90\0\x03\0\0\0\x04\0\0\0\xFF\xFF\0\0\xB8\0 \0\n\0".to_vec()] {
+            assert!(matches!(detect(&b).0, TextEncoding::Legacy(_)), "{:?}", &b[..8]);
+        }
+    }
 
     #[test]
     fn detects_boms_and_utf8() {
