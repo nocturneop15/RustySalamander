@@ -6,6 +6,7 @@
 - **Fixed:** a folder with a file named `nul` (made by `> nul` in Git Bash), or with names ending with a dot or space, couldn't be deleted. It can be deleted permanently now, copied and moved; the Recycle Bin can't take such items, and the program says so and which one it is, instead of `code 0x78`.
 - **Fixed:** when files that were already at the target were skipped in a move, the progress ended short of its total.
 - **Plugin interface:** a name or message from a plugin (one not written in Rust) with a byte that isn't valid UTF-8 keeps the rest of its text; all of it was replaced with one `�`.
+- **Fixed:** an error a plugin gave no reason for showed an empty message; its code is shown now.
 
 ## 0.9.25-beta (2026-12-16)
 

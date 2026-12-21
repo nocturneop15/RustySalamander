@@ -138,6 +138,8 @@ fn call(f: impl FnOnce(*const StrOut) -> i32) -> io::Result<()> {
     let out = StrOut::new(&mut msg);
     match f(&out) {
         OK => Ok(()),
+        // never an empty message: at least the code is told
+        code if msg.trim().is_empty() => Err(io::Error::new(kind_of(code), format!("the plugin failed without saying why (code {code})"))),
         code => Err(io::Error::new(kind_of(code), msg)),
     }
 }
@@ -346,6 +348,20 @@ mod tests {
     use super::*;
     use crate::{trf, Plugin};
     use std::sync::Mutex;
+
+    /// An error code without a message still says something, with its number
+    /// (also one added after this program).
+    #[test]
+    fn errors_without_a_message_tell_their_code() {
+        let e = call(|_| crate::abi::ERR_EXISTS).unwrap_err();
+        assert_eq!((e.kind(), e.to_string()), (io::ErrorKind::AlreadyExists, format!("the plugin failed without saying why (code {})", crate::abi::ERR_EXISTS)));
+        assert!(call(|_| 987).unwrap_err().to_string().contains("987"));
+        let e = call(|out| unsafe {
+            (*out).send("why");
+            crate::abi::ERR_OTHER
+        });
+        assert_eq!(e.unwrap_err().to_string(), "why");
+    }
 
     /// Text in another encoding from a plugin not written in Rust: only the
     /// bytes that aren't UTF-8 are replaced, not the whole name.
