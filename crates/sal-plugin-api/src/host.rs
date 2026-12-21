@@ -255,6 +255,13 @@ impl FolderPlugin for Remote {
         crate::ui::decode_item_commands(&s)
     }
 
+    fn menus(&self) -> (Vec<Command>, Option<Vec<Command>>) {
+        // both come in one answer
+        let mut s = String::new();
+        unsafe { ((*self.vt).commands)(self.this, &StrOut::new(&mut s)) };
+        (crate::ui::decode_commands(&s), crate::ui::decode_item_commands(&s))
+    }
+
     fn hotkeys(&self) -> Vec<Hotkey> {
         if !self.has(10) {
             return Vec::new();
@@ -589,6 +596,7 @@ mod tests {
         assert_eq!(e.kind(), io::ErrorKind::Interrupted);
         // what a plugin can't do says so across the interface
         assert_eq!(p.open_file("other", file, &Values::new()).unwrap_err().kind(), io::ErrorKind::Unsupported);
+        assert_eq!(p.menus(), (p.commands(), p.item_commands()));
         let e = p.add(file, &[(src.clone(), "boom".into())], &mut |_, _| true).unwrap_err();
         assert!(e.to_string().starts_with("the plugin failed"), "a panic becomes an error: {e}");
         p.delete(file, &["prázdná".into()], &mut |_, _| true).unwrap();

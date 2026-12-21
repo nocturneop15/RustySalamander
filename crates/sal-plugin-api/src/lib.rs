@@ -139,6 +139,12 @@ pub trait FolderPlugin: Send + Sync {
     fn item_commands(&self) -> Option<Vec<Command>> {
         None
     }
+    /// [`FolderPlugin::commands`] and [`FolderPlugin::item_commands`] of the
+    /// same moment. For the program, which gets both from a plugin at once;
+    /// plugins leave it as it is.
+    fn menus(&self) -> (Vec<Command>, Option<Vec<Command>>) {
+        (self.commands(), self.item_commands())
+    }
     /// Keyboard shortcuts for the plugin's commands, with the keys they
     /// have until the user changes them in Settings → Plugins. Every command
     /// of [`FolderPlugin::commands`] can be given keys there anyway; list

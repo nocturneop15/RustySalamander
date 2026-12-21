@@ -2090,7 +2090,8 @@ impl App {
     /// on the clicked or selected items like from there.
     fn plugin_context_menu(&mut self, ctx: &egui::Context, panel: usize, pos: egui::Pos2, from_mouse: bool, on_items: bool) {
         let Some(plugin) = self.panels[panel].archive.as_ref().map(|a| a.plugin.clone()) else { return };
-        let commands = if on_items { plugin.item_commands().unwrap_or_else(|| plugin.commands()) } else { plugin.commands() };
+        let (all, of_items) = plugin.menus();
+        let commands = of_items.filter(|_| on_items).unwrap_or(all);
         if commands.is_empty() {
             self.status = tr("The context menu isn't available in plugin panels.").into();
             return;
