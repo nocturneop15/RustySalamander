@@ -752,6 +752,10 @@ impl Ctx<'_> {
                 let id = file_id(dst, false);
                 if !self.ask_overwrite(src, dst)? {
                     self.summary.skipped += 1;
+                    // done with, for the progress
+                    let (f, b) = self.source_totals.get(src).copied().unwrap_or_else(|| measure(&[src.to_path_buf()]));
+                    self.progress.files_done += f;
+                    self.progress.bytes_done += b * self.passes();
                     return Ok(false);
                 }
                 Some(id)
@@ -1236,7 +1240,8 @@ fn same_file(a: &Path, b: &Path, follow: bool) -> bool {
     match (file_id(a, follow), file_id(b, follow)) {
         (Some(x), Some(y)) => x == y,
         _ => {
-            let abs = |p: &Path| std::path::absolute(p).map(|p| p.to_string_lossy().to_lowercase()).ok();
+            // a name that isn't valid Unicode only as it is: two of them can look the same
+            let abs = |p: &Path| std::path::absolute(p).ok()?.to_str().map(str::to_lowercase);
             a == b || abs(a).is_some_and(|x| Some(x) == abs(b))
         }
     }
@@ -1909,6 +1914,48 @@ mod tests {
         fs::write(root.join("složka/žluťoučký.txt"), "kůň").unwrap();
         fs::write(root.join("složka/子目录/文件.txt"), "数据").unwrap();
         fs::write(root.join("😀.bin"), vec![7u8; 3 << 20]).unwrap();
+    }
+
+    /// A file left out counts as done, in a copy and in a move: the progress
+    /// ends at its total.
+    #[test]
+    fn skipped_files_count_in_the_progress() {
+        struct Skip(Progress);
+        impl OpObserver for Skip {
+            fn progress(&mut self, p: &Progress) -> bool {
+                self.0 = p.clone();
+                true
+            }
+            fn conflict(&mut self, _: &Path, _: &Path) -> ConflictAction {
+                ConflictAction::Skip
+            }
+            fn error(&mut self, p: &Path, e: &io::Error) -> ErrorAction {
+                panic!("{}: {e}", p.display())
+            }
+        }
+        for kind in [OpKind::Copy, OpKind::Move] {
+            let t = tempfile::tempdir().unwrap();
+            for d in ["src", "dst", "dst/src"] {
+                fs::create_dir(t.path().join(d)).unwrap();
+            }
+            for (f, text) in [("src/a", "12345"), ("src/b", "123"), ("dst/src/a", "old")] {
+                fs::write(t.path().join(f), text).unwrap();
+            }
+            let mut obs = Skip(Progress::default());
+            let s = transfer(kind, &[t.path().join("src")], &t.path().join("dst"), &mut obs);
+            assert_eq!((s.skipped, obs.0.files_done, obs.0.files_total, obs.0.bytes_done, obs.0.bytes_total), (1, 2, 2, 8, 8), "{kind:?}");
+        }
+    }
+
+    /// Names that aren't valid Unicode and only look the same are two files,
+    /// also when the files can't be told apart by their IDs.
+    #[cfg(windows)]
+    #[test]
+    fn lookalike_names_are_two_files() {
+        use std::os::windows::ffi::OsStringExt;
+        let gone = |u: u16| Path::new(r"C:\no such folder").join(std::ffi::OsString::from_wide(&[u, b'x' as u16]));
+        assert!(!same_file(&gone(0xD800), &gone(0xD801), false) && same_file(&gone(0xD800), &gone(0xD800), false));
+        assert!(same_file(Path::new(r"C:\no such folder\A"), Path::new(r"c:\No such folder\a"), false));
     }
 
     /// Items with names Windows takes for something else: `nul` (a device),

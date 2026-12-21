@@ -4,6 +4,7 @@
 
 - **Fixed: deleting could delete another item than the one selected.** With an item whose name ends with a dot or a space (`foo.`) beside one without it (`foo`), deleting `foo.` deleted `foo`, and renaming, copying or moving it did it with `foo`: Windows drops a dot or space at the end of a name. Such items are made by Git Bash, WSL or servers. Every file operation, and the panels, now take exactly the item selected.
 - **Fixed:** a folder with a file named `nul` (made by `> nul` in Git Bash), or with names ending with a dot or space, couldn't be deleted. It can be deleted permanently now, copied and moved; the Recycle Bin can't take such items, and the program says so and which one it is, instead of `code 0x78`.
+- **Fixed:** when files that were already at the target were skipped in a move, the progress ended short of its total.
 
 ## 0.9.25-beta (2026-12-16)
 
