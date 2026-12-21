@@ -73,6 +73,13 @@ fn from_metadata(path: PathBuf, md: &fs::Metadata) -> FileEntry {
 
 /// Make `p` absolute without resolving symlinks or adding a `\\?\` prefix.
 pub fn absolute(p: &Path) -> PathBuf {
+    // a folder called `dir.` is read as such, not as `dir` (what Windows
+    // makes of it), when it is there
+    if let std::borrow::Cow::Owned(e) = crate::fileops::exact(p) {
+        if std::fs::symlink_metadata(&e).is_ok() {
+            return p.components().collect();
+        }
+    }
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
@@ -192,6 +199,25 @@ fn find_files(dir: &Path) -> io::Result<Vec<FileEntry>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder `dir.` beside `dir` shows its own items.
+    #[cfg(windows)]
+    #[test]
+    fn odd_folder_lists_its_own_items() {
+        let t = tempfile::tempdir().unwrap();
+        for d in ["dir", "dir."] {
+            let real = PathBuf::from(format!(r"\\?\{}\{d}", t.path().display()));
+            fs::create_dir(&real).unwrap();
+            fs::write(real.join(format!("in {d}x")), "").unwrap();
+            let l = read_dir(&t.path().join(d), Visibility::ALL, SortSpec::default()).unwrap();
+            assert_eq!(l.path, t.path().join(d));
+            assert_eq!(l.entries.last().unwrap().name, format!("in {d}x"));
+            fs::remove_dir_all(&real).unwrap();
+        }
+        // typed with a dot, but no such folder there: as Windows reads it
+        fs::create_dir(t.path().join("plain")).unwrap();
+        assert_eq!(absolute(&t.path().join("plain.")).file_name().unwrap(), "plain");
+    }
 
     /// The fast Windows listing reports what `fs::read_dir` and
     /// `fs::metadata` do, for Unicode names, folders and long paths.

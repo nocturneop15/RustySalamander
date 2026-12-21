@@ -358,7 +358,7 @@ impl Panel {
             self.dir_mtime = None;
             self.baseline_pending = true;
         } else {
-            self.dir_mtime = std::fs::metadata(self.stamp_path()).and_then(|m| m.modified()).ok();
+            self.dir_mtime = std::fs::metadata(sal_core::fileops::exact(self.stamp_path())).and_then(|m| m.modified()).ok();
             self.baseline_pending = false;
         }
         self.last_check = Instant::now();
@@ -383,7 +383,7 @@ impl Panel {
                 }
                 _ => false,
             },
-            Source::Disk => p.is_dir(),
+            Source::Disk => sal_core::fileops::exact(p).is_dir(),
             // nothing of it is anywhere now
             Source::Unconnected => false,
         };
@@ -450,7 +450,7 @@ impl Panel {
         let (path, file) = (self.stamp_path().to_path_buf(), self.archive.is_some());
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let md = std::fs::metadata(&path);
+            let md = std::fs::metadata(sal_core::fileops::exact(&path));
             let mtime = md.as_ref().ok().and_then(|m| m.modified().ok());
             let exists = md.is_ok_and(|m| if file { m.is_file() } else { m.is_dir() });
             let _ = tx.send((path, mtime, exists));

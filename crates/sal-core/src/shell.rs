@@ -344,6 +344,10 @@ pub fn recycle(paths: &[PathBuf]) -> io::Result<()> {
     if paths.is_empty() {
         return Ok(());
     }
+    // never given to Windows: it would recycle another item (`foo` for `foo.`)
+    if let Some(p) = paths.iter().find(|p| crate::fileops::has_odd_name(p)) {
+        return Err(cant_recycle(p));
+    }
     // double-NUL-terminated list of NUL-terminated paths
     let mut from: Vec<u16> = Vec::new();
     for p in paths {
@@ -362,12 +366,23 @@ pub fn recycle(paths: &[PathBuf]) -> io::Result<()> {
     };
     let r = unsafe { SHFileOperationW(&mut op) };
     if r != 0 {
+        // the usual reason for its "not supported": say which item it is
+        if let Some(p) = (r == 0x78).then(|| crate::fileops::find_odd_name(paths)).flatten() {
+            return Err(cant_recycle(&p));
+        }
         Err(io::Error::other(format!("moving to the Recycle Bin failed (code {r:#x})")))
     } else if op.fAnyOperationsAborted != 0 {
         Err(io::Error::new(io::ErrorKind::Interrupted, "operation aborted"))
     } else {
         Ok(())
     }
+}
+
+/// The error for the item `p`, whose name the Recycle Bin can't take.
+#[cfg(windows)]
+fn cant_recycle(p: &Path) -> io::Error {
+    let why = "Windows takes that name for a device's, or drops the dot or space at its end, so the Recycle Bin can't take the item (such names are usually made by Git Bash, as with \"> nul\", or by WSL). Nothing was deleted; it can be deleted permanently";
+    io::Error::new(io::ErrorKind::InvalidInput, format!("{}: {why}", crate::encoding::display_path(p)))
 }
 
 /// Elsewhere there is no Recycle Bin.
@@ -379,6 +394,31 @@ pub fn recycle(_paths: &[PathBuf]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An item the Recycle Bin can't take is named, and nothing is deleted:
+    /// neither it, nor the item beside it Windows would take it for.
+    #[cfg(windows)]
+    #[test]
+    fn odd_names_arent_recycled() {
+        for name in ["nul", "foo."] {
+            let t = tempfile::tempdir().unwrap();
+            let real = std::path::PathBuf::from(format!(r"\\?\{}\{name}", t.path().display()));
+            std::fs::write(&real, "odd").unwrap();
+            std::fs::write(t.path().join("foo"), "the other").unwrap();
+            let e = recycle(&[t.path().join("foo"), t.path().join(name)]).unwrap_err().to_string();
+            assert!(e.contains(&format!("\\{name}: ")) && !e.contains(r"\\?\"), "{e}");
+            assert!(real.exists() && t.path().join("foo").exists());
+            std::fs::remove_file(&real).unwrap();
+        }
+        // in a folder: Windows refuses it, saying only 0x78
+        let t = tempfile::tempdir().unwrap();
+        let real = std::path::PathBuf::from(format!(r"\\?\{}\d\nul", t.path().display()));
+        std::fs::create_dir(t.path().join("d")).unwrap();
+        std::fs::write(&real, "odd").unwrap();
+        let e = recycle(&[t.path().join("d")]).unwrap_err().to_string();
+        assert!(e.contains(r"\d\nul: "), "{e}");
+        std::fs::remove_file(&real).unwrap();
+    }
 
     /// Without "Run through a shell", a folder or file name is one argument
     /// of its own, whatever is in it, and a command interpreter isn't run.

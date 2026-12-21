@@ -170,6 +170,7 @@ pub fn dir_size(root: &Path, cancel: &std::sync::atomic::AtomicBool, report: &mu
 pub fn measure(sources: &[PathBuf]) -> (u64, u64) {
     /// Count the files and bytes below `p` (symbolic links are not followed).
     fn walk(p: &Path, files: &mut u64, bytes: &mut u64) {
+        let p = &*exact(p);
         match fs::symlink_metadata(p) {
             Ok(md) if md.is_dir() => {
                 if let Ok(rd) = fs::read_dir(p) {
@@ -683,6 +684,7 @@ impl Ctx<'_> {
 
     /// Copy `src` with everything below it.
     fn copy_tree(&mut self, src: &Path, dst: &Path) -> Step {
+        let (src, dst) = (&*exact(src), &*exact(dst));
         let md = match self.attempt(src, |_| fs::symlink_metadata(src))? {
             Some(md) => md,
             None => return Ok(false),
@@ -727,6 +729,7 @@ impl Ctx<'_> {
     /// delete. A target that appears meanwhile (another operation made it)
     /// is asked about too, never replaced unasked.
     fn move_item(&mut self, src: &Path, dst: &Path) -> Step {
+        let (src, dst) = (&*exact(src), &*exact(dst));
         if src == dst {
             return Ok(true);
         }
@@ -917,6 +920,8 @@ impl Ctx<'_> {
 
     /// Delete `p` with everything below it; `count` adds it to the progress.
     fn delete_tree(&mut self, p: &Path, count: bool) -> Step {
+        // the very item asked for, never the one beside it
+        let p = &*exact(p);
         let md = match self.attempt(p, |_| fs::symlink_metadata(p))? {
             Some(md) => md,
             None => return Ok(false),
@@ -1016,6 +1021,72 @@ fn new_ctx<'a>(obs: &'a mut dyn OpObserver, sources: &[PathBuf]) -> Ctx<'a> {
         stamp_of: file_stamp,
         source_totals,
     }
+}
+
+/// Whether Windows takes `name` for something else than the item called so:
+/// a device, or (it drops trailing dots and spaces) the item beside it.
+/// Git Bash, WSL and servers can make such items all the same.
+pub fn is_odd_name(name: &str) -> bool {
+    (name.ends_with(['.', ' ']) && name != "." && name != "..") || is_device_name(name)
+}
+
+/// Whether a name in `p` is an odd one ([`is_odd_name`]).
+pub fn has_odd_name(p: &Path) -> bool {
+    p.components().any(|c| matches!(c, std::path::Component::Normal(n) if is_odd_name(&n.to_string_lossy())))
+}
+
+/// `p` so that it means the very item it names: with an odd name in it
+/// ([`is_odd_name`]) in the `\\?\` form, which Windows takes as it is
+/// written (else `foo.` would be `foo`, another file). Other paths, and
+/// those not absolute, as they are.
+#[cfg(windows)]
+pub fn exact(p: &Path) -> std::borrow::Cow<'_, Path> {
+    use std::path::{Component, Prefix};
+    if !has_odd_name(p) || !p.has_root() || p.components().any(|c| c == Component::ParentDir) {
+        return p.into();
+    }
+    let mut parts = p.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else { return p.into() };
+    let mut out = std::ffi::OsString::from(r"\\?\");
+    match prefix.kind() {
+        Prefix::Disk(d) => out.push(format!("{}:", d as char)),
+        Prefix::UNC(server, share) => {
+            out.push(r"UNC\");
+            out.push(server);
+            out.push(r"\");
+            out.push(share);
+        }
+        // in that form already (or a device's)
+        _ => return p.into(),
+    }
+    for c in parts {
+        if let Component::Normal(n) = c {
+            out.push(r"\");
+            out.push(n);
+        }
+    }
+    PathBuf::from(out).into()
+}
+
+/// Elsewhere every name is taken as it is.
+#[cfg(not(windows))]
+pub fn exact(p: &Path) -> std::borrow::Cow<'_, Path> {
+    p.into()
+}
+
+/// The first item at or below `paths` with an odd name ([`is_odd_name`]).
+pub fn find_odd_name(paths: &[PathBuf]) -> Option<PathBuf> {
+    let mut stack: Vec<PathBuf> = paths.iter().rev().map(|p| exact(p).into_owned()).collect();
+    while let Some(p) = stack.pop() {
+        if p.file_name().is_some_and(|n| is_odd_name(&n.to_string_lossy())) {
+            return Some(p);
+        }
+        // links not followed
+        if fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
+            stack.extend(fs::read_dir(&p).into_iter().flatten().flatten().map(|e| exact(&e.path()).into_owned()));
+        }
+    }
+    None
 }
 
 /// `p` for a wide Windows API, NUL-terminated: absolute and with the `\\?\`
@@ -1391,6 +1462,9 @@ fn hex(bytes: &[u8]) -> String {
 /// `path` as a checksum file in `dir` lists it: relative to `dir` with `/`
 /// (as `sha256sum -c` reads it), or the whole path when it is elsewhere.
 fn listed_name(path: &Path, dir: &Path) -> String {
+    // a path in the `\\?\` form for its odd name ([`exact`]) is in `dir` too
+    let plain = |p: &Path| if has_odd_name(p) { PathBuf::from(crate::encoding::display_path(p)) } else { p.to_path_buf() };
+    let (path, dir) = (&*plain(path), &*plain(dir));
     match path.strip_prefix(dir) {
         Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
         Err(_) => path.to_string_lossy().into_owned(),
@@ -1453,6 +1527,9 @@ pub fn transfer(kind: OpKind, sources: &[PathBuf], target: &Path, obs: &mut dyn 
 /// [`Verify::Checksum`] a checksum file goes into the target folder and one
 /// into the sources' folder (kept after a move), listing every file checked.
 pub fn transfer_with(kind: OpKind, sources: &[PathBuf], target: &Path, options: &TransferOptions, obs: &mut dyn OpObserver) -> OpSummary {
+    // the very items asked for (`foo.` isn't `foo`)
+    let given = sources;
+    let sources: &[PathBuf] = &sources.iter().map(|s| exact(s).into_owned()).collect::<Vec<_>>();
     let (dest, mut mask) = resolve_target(target);
     // several sources into a non-existent target: it becomes a new directory
     if mask.as_deref() == Some("") && sources.len() > 1 {
@@ -1518,7 +1595,8 @@ pub fn transfer_with(kind: OpKind, sources: &[PathBuf], target: &Path, options: 
         let name = if options.checksum_name.is_empty() { "checksums.sha256" } else { options.checksum_name.as_str() };
         // a single file to a new name: the target is that file
         let target_dir = if mask.as_deref() == Some("") { dest.parent().map(Path::to_path_buf).unwrap_or_default() } else { dest.clone() };
-        let source_dir = sources[0].parent().map(Path::to_path_buf).unwrap_or_default();
+        // as it was given: in the `\\?\` form only for its own odd name
+        let source_dir = given[0].parent().map(|p| exact(p).into_owned()).unwrap_or_default();
         let lines = |copy: bool, dir: &Path| ctx.sums.iter().map(|(s, d, sum)| format!("{} *{}", hex(sum), listed_name(if copy { d } else { s }, dir))).collect::<Vec<_>>();
         let mut sides = vec![(target_dir.clone(), lines(true, &target_dir))];
         if source_dir == target_dir {
@@ -1539,6 +1617,7 @@ pub fn transfer_with(kind: OpKind, sources: &[PathBuf], target: &Path, options: 
 
 /// Permanently delete `sources` (recursively).
 pub fn delete(sources: &[PathBuf], obs: &mut dyn OpObserver) -> OpSummary {
+    let sources: &[PathBuf] = &sources.iter().map(|s| exact(s).into_owned()).collect::<Vec<_>>();
     let mut ctx = new_ctx(obs, sources);
     for src in sources {
         if ctx.delete_tree(src, true).is_err() {
@@ -1573,6 +1652,7 @@ pub fn make_dir(parent: &Path, name: &str) -> io::Result<PathBuf> {
 /// Never over another file, not even one put there meanwhile.
 pub fn rename(src: &Path, new_name: &str) -> io::Result<PathBuf> {
     validate_name(new_name, false)?;
+    let src = &*exact(src);
     let dst = src.with_file_name(new_name);
     let _lock = entry_lock(&[src, &dst])?;
     // a change of case only: the name is the file's own (renames itself);
@@ -1829,6 +1909,79 @@ mod tests {
         fs::write(root.join("složka/žluťoučký.txt"), "kůň").unwrap();
         fs::write(root.join("složka/子目录/文件.txt"), "数据").unwrap();
         fs::write(root.join("😀.bin"), vec![7u8; 3 << 20]).unwrap();
+    }
+
+    /// Items with names Windows takes for something else: `nul` (a device),
+    /// `foo.` and `foo ` (`foo`, the item beside it). Each operation is done
+    /// with the very item asked for, never with the other one.
+    #[cfg(windows)]
+    #[test]
+    fn odd_names_mean_that_very_item() {
+        for name in ["nul", "foo.", "foo ", "con.txt"] {
+            let t = tempfile::tempdir().unwrap();
+            // the `\\?\` form: the only one that can make them and see them
+            let real = |rel: &str| PathBuf::from(format!(r"\\?\{}\{rel}", t.path().display()));
+            let read = |rel: &str| fs::read_to_string(real(rel)).ok();
+            for d in ["d", "e", "in"] {
+                fs::create_dir(t.path().join(d)).unwrap();
+            }
+            fs::write(t.path().join("d").join("foo"), "the other").unwrap();
+            fs::write(real("d").join(name), "odd").unwrap();
+            let item = t.path().join("d").join(name);
+            let odd = |dir: &str| format!("{dir}\\{name}");
+
+            // copied, by itself and in its folder
+            let s = transfer(OpKind::Copy, std::slice::from_ref(&item), &t.path().join("e"), &mut Auto(ConflictAction::Overwrite));
+            assert_eq!((s.files, read(&odd("e")).as_deref()), (1, Some("odd")), "{name:?}");
+            let s = transfer(OpKind::Copy, &[t.path().join("d")], &t.path().join("in"), &mut Auto(ConflictAction::Overwrite));
+            assert_eq!((s.files, read(&odd(r"in\d")).as_deref(), read(r"in\d\foo").as_deref()), (2, Some("odd"), Some("the other")), "{name:?}");
+            // moved
+            fs::remove_file(real(&odd("e"))).unwrap();
+            transfer(OpKind::Move, std::slice::from_ref(&item), &t.path().join("e"), &mut Auto(ConflictAction::Overwrite));
+            assert_eq!((read(&odd("e")).as_deref(), read(&odd("d")), read(r"d\foo").as_deref()), (Some("odd"), None, Some("the other")), "{name:?}");
+            // renamed
+            fs::write(t.path().join("e").join("foo"), "the other").unwrap();
+            rename(&t.path().join("e").join(name), "new").unwrap();
+            assert_eq!((read(r"e\new").as_deref(), read(&odd("e")), read(r"e\foo").as_deref()), (Some("odd"), None, Some("the other")), "{name:?}");
+            // deleted, by itself and in its folder
+            let s = delete(&[t.path().join(odd(r"in\d"))], &mut Auto(ConflictAction::Overwrite));
+            assert_eq!((s.files, s.skipped, read(&odd(r"in\d")), read(r"in\d\foo").as_deref()), (1, 0, None, Some("the other")), "{name:?}");
+            fs::write(real(&odd(r"in\d")), "odd").unwrap();
+            assert_eq!(find_odd_name(&[t.path().join("d"), t.path().join("in")]), Some(real(&odd(r"in\d"))));
+            let s = delete(&[t.path().join("in")], &mut Auto(ConflictAction::Overwrite));
+            assert_eq!((s.files, s.skipped, t.path().join("in").exists()), (2, 0, false), "{name:?}");
+        }
+    }
+
+    /// A folder with a trailing dot, beside one without: the same.
+    #[cfg(windows)]
+    #[test]
+    fn odd_folders_mean_that_very_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let real = |rel: &str| PathBuf::from(format!(r"\\?\{}\{rel}", t.path().display()));
+        for d in ["dir", "dir."] {
+            fs::create_dir(real(d)).unwrap();
+            fs::write(real(d).join("in"), d).unwrap();
+        }
+        let s = transfer_with(OpKind::Copy, &[t.path().join("dir.")], &t.path().join(r"out\"), &TransferOptions { verify: Verify::Checksum, ..Default::default() }, &mut Auto(ConflictAction::Overwrite));
+        assert_eq!(fs::read_to_string(real(r"out\dir.\in")).unwrap(), "dir.");
+        assert!(s.checksum_files.iter().all(|f| fs::read_to_string(f).unwrap().ends_with("*dir./in\n")), "{:?}", s.checksum_files);
+        let s = delete(&[t.path().join("dir.")], &mut Auto(ConflictAction::Overwrite));
+        assert_eq!((s.files, real("dir.").exists(), fs::read_to_string(real(r"dir\in")).unwrap().as_str()), (1, false, "dir"));
+        // the temporary folder goes with it
+        fs::remove_dir_all(real("out")).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn exact_paths() {
+        let e = |p: &str| exact(Path::new(p)).display().to_string();
+        assert_eq!(e(r"C:\a\nul"), r"\\?\C:\a\nul");
+        assert_eq!(e(r"C:/a./b"), r"\\?\C:\a.\b");
+        assert_eq!(e(r"\\srv\share\a \b"), r"\\?\UNC\srv\share\a \b");
+        for same in [r"C:\a\b.txt", r"C:\", r"\\srv\share\a", r"\\?\C:\a\nul", r"\\?\scp\me@host\foo.", r"a\nul", r"C:nul", r"C:\a\..\nul", ""] {
+            assert_eq!(e(same), same);
+        }
     }
 
     #[test]
