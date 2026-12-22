@@ -811,6 +811,17 @@ fn paint_drop(ctx: &egui::Context, pos: egui::Pos2, sources: &[PathBuf], hit: Op
     });
 }
 
+/// How many characters of `name` the Rename field selects: the name without
+/// its suffix (`report` of `report.final.pdf`), or all of it for a folder and
+/// for a name with no suffix or only one (`.gitignore`).
+fn name_part(name: &str, folder: bool) -> usize {
+    let all = name.chars().count();
+    match name.rfind('.') {
+        Some(dot) if !folder && dot > 0 => name[..dot].chars().count(),
+        _ => all,
+    }
+}
+
 fn describe(sources: &[PathBuf]) -> String {
     match sources {
         [one] => format!("\"{}\"", one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
@@ -3812,7 +3823,7 @@ impl App {
         let mut outcome = 0u8;
         // Settings asked for the multi-user question (opened once it closes)
         let mut ask_multi_user = false;
-        let text_field = |ui: &mut egui::Ui, s: &mut String, limit: usize| {
+        let text_field = |ui: &mut egui::Ui, s: &mut String, limit: usize| -> egui::Response {
             let before = s.clone();
             let r = ui.add(layout::text_field(s).char_limit(limit + 1).desired_width(f32::INFINITY));
             layout::refuse_over(ui, &r, s, before, limit, &too_long(limit));
@@ -3821,6 +3832,7 @@ impl App {
             if focus || ui.memory(|m| m.focused().is_none()) {
                 r.request_focus();
             }
+            r
         };
         let buttons = |ui: &mut egui::Ui, ok: &str| -> u8 {
             layout::before_buttons(ui);
@@ -3881,7 +3893,16 @@ impl App {
                 let old = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 dw.modal().show(ctx, &mut self.dialog_places, "rename", tr("Rename"), 440.0, &mut enter, &mut escape, &mut |ui| {
                     ui.label(trf("Rename \"{old}\" to:", &[("old", &old)]));
-                    text_field(ui, name, layout::limit::NAME);
+                    let r = text_field(ui, name, layout::limit::NAME);
+                    // the name is selected without its suffix, as in Explorer,
+                    // so typing replaces the name and keeps the type
+                    if focus || r.gained_focus() {
+                        if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), r.id) {
+                            let end = name_part(name, path.is_dir());
+                            st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(end))));
+                            st.store(ui.ctx(), r.id);
+                        }
+                    }
                     outcome = buttons(ui, tr("Rename"));
                 });
             }
@@ -9750,6 +9771,31 @@ mod tests {
             walk(&c.shape, &mut out);
         }
         out
+    }
+
+    /// F2 selects the name without its suffix, so typing keeps the type; a
+    /// folder's name and a name like `.gitignore` are selected whole.
+    #[test]
+    fn rename_selects_the_name_part() {
+        assert_eq!(name_part("report.final.pdf", false), "report.final".len());
+        assert_eq!(name_part("žluťoučký.txt", false), 9);
+        assert_eq!(name_part(".gitignore", false), 10);
+        assert_eq!(name_part("README", false), 6);
+        assert_eq!(name_part("v1.2", true), 4);
+        let t = tempfile::tempdir().unwrap();
+        fs::write(t.path().join("report.final.pdf"), "").unwrap();
+        fs::create_dir(t.path().join("v1.2")).unwrap();
+        let mut ui = Ui::new(t.path(), t.path());
+        for (item, typed) in [("report.final.pdf", "x.pdf"), ("v1.2", "x")] {
+            ui.app.open_dialog(Dialog::Rename { path: t.path().join(item), name: item.into() });
+            ui.frames(2);
+            ui.run(vec![Event::Text("x".into())], Modifiers::NONE);
+            ui.frames(1);
+            let Dialog::Rename { name, .. } = &ui.app.dialog else { panic!("no Rename") };
+            assert_eq!(name, typed, "{item}");
+            ui.key(Key::Escape);
+            ui.frames(1);
+        }
     }
 
     /// A field takes as many characters as what it holds can have (one more,
