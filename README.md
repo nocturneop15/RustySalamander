@@ -297,6 +297,7 @@ Copy/Move, Create directory, Rename, Delete, Select by mask and messages are mod
 - **The queue:** below the progress, each waiting operation has ⏶ / ⏷ to reorder it, *Start now* to run it at once alongside the others, and × to remove it. ⏶ on the first waiting operation puts it on top, which works like *Run first*.
 - **Controls for everything:** at the bottom of the window, on a strip shaded like the panels' status bar: *Pause all* / *Resume all*, *Cancel all* (stops the running operations and empties the queue) and *Run in background*.
 - **Running in the background:** *Run in background*, **Esc** or the window's close button hides the window, and the operations go on. The status bar then shows a progress bar with the percentage, the time left and how many operations are waiting. Click it to show the window again. The panels stay usable while operations run.
+- **On the taskbar:** the program's taskbar button shows the progress of everything running: green, yellow when paused, red when an operation waits for your answer.
 - **Conflicts:** when the target already exists, a separate window lists both items side by side: name, folder, size and modification time. The larger and the newer item are marked. Errors show the item and the problem, with *Retry*, *Skip*, *Skip All* and *Cancel*. Until you answer, no other window of the program takes input. If you are working in another program, the question opens behind it and the taskbar button flashes.
 
 ## Theme

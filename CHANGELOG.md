@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Progress on the taskbar button:** while files are copied, moved or deleted, the program's taskbar button fills up as Explorer's does: green while running, yellow when paused, red when an operation waits for your answer, a moving bar while the total isn't known. It shows with the program minimized or behind other windows too.
 - **Rename (F2)** selects the name without its suffix, as Explorer does, so typing a new name keeps the type (`report.pdf`: `report` is selected). A folder's name, and a name with no suffix or starting with a dot (`.gitignore`), are selected whole.
 - **Fixed: deleting could delete another item than the one selected.** With an item whose name ends with a dot or a space (`foo.`) beside one without it (`foo`), deleting `foo.` deleted `foo`, and renaming, copying or moving it did it with `foo`: Windows drops a dot or space at the end of a name. Such items are made by Git Bash, WSL or servers. Every file operation, and the panels, now take exactly the item selected.
 - **Fixed:** a folder with a file named `nul` (made by `> nul` in Git Bash), or with names ending with a dot or space, couldn't be deleted. It can be deleted permanently now, copied and moved; the Recycle Bin can't take such items, and the program says so and which one it is, instead of `code 0x78`.

@@ -18,6 +18,7 @@ use sal_core::fileops::{self, ConflictAction, ErrorAction, OpKind, OpObserver, O
 use crate::i18n::{tr, trf, trn};
 use crate::plugins::ops::{self, FolderOp};
 use crate::plugins::FolderPlugin;
+use crate::taskbar::State;
 
 #[derive(Debug)]
 pub enum Prompt {
@@ -631,6 +632,22 @@ impl Jobs {
         let frac = if total > 0 { done as f32 / total as f32 } else { self.running.first().map_or(0.0, Job::fraction) };
         (frac.min(1.0), left)
     }
+
+    /// Progress of everything running, for the taskbar button.
+    pub fn taskbar(&self) -> State {
+        let frac = self.summary().0;
+        if self.running.is_empty() {
+            State::Idle
+        } else if self.running.iter().any(|j| j.prompt.is_some()) {
+            State::Waiting(frac)
+        } else if self.running.iter().all(|j| j.is_paused()) {
+            State::Paused(frac)
+        } else if self.running.iter().all(|j| j.progress.bytes_total == 0 && j.progress.files_total == 0) {
+            State::Working
+        } else {
+            State::Running(frac)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -669,6 +686,29 @@ mod tests {
         }
         let v = r.speed().unwrap();
         assert!((v - 1_000_000.0).abs() < 1.0, "{v}");
+    }
+
+    #[test]
+    fn taskbar_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut jobs = Jobs::default();
+        assert_eq!(jobs.taskbar(), State::Idle);
+        // paused before they start, so that nothing changes meanwhile
+        for name in ["a", "b"] {
+            jobs.add_paused(&ctx, JobKind::Transfer(OpKind::Copy), vec![dir.path().join(name)], dir.path().join("to"));
+        }
+        assert_eq!(jobs.taskbar(), State::Paused(0.0));
+        // one paused, one runs: not known how much there is, then known
+        jobs.running[0].paused = Arc::new(AtomicBool::new(false));
+        assert_eq!(jobs.taskbar(), State::Working);
+        jobs.running[0].progress = Progress { bytes_done: 50, bytes_total: 100, ..Default::default() };
+        jobs.running[1].progress = Progress { bytes_done: 0, bytes_total: 100, ..Default::default() };
+        assert_eq!(jobs.taskbar(), State::Running(0.25));
+        // a question comes before all else
+        jobs.running[1].prompt = Some(Prompt::Error { path: dir.path().into(), message: "x".into() });
+        assert_eq!(jobs.taskbar(), State::Waiting(0.25));
+        jobs.cancel_all();
     }
 
     #[test]

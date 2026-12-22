@@ -47,6 +47,7 @@ mod shellmenu;
 mod shortcut;
 #[cfg(test)]
 mod snapshot;
+mod taskbar;
 mod update;
 mod worker;
 

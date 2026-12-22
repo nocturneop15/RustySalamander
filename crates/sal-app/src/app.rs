@@ -562,6 +562,8 @@ pub struct App {
     /// Whether Windows animates the main window (minimizing, closing), as
     /// last set: it follows the Animations setting.
     transitions: Option<bool>,
+    /// The operations' progress on the taskbar button.
+    taskbar: crate::taskbar::Taskbar,
     rmb: Option<RightPress>,
     /// Row rectangles of the last frame (screen points), per panel.
     row_hits: [Vec<(egui::Rect, usize)>; 2],
@@ -1028,6 +1030,7 @@ impl App {
             plugin_menu_shown: Vec::new(),
             diag_since: None,
             transitions: None,
+            taskbar: Default::default(),
             rmb: None,
             row_hits: [Vec::new(), Vec::new()],
             body_rects: [egui::Rect::NOTHING; 2],
@@ -7043,6 +7046,9 @@ impl App {
             }
         }
         self.frame(ctx);
+        if let Some(h) = self.hwnd {
+            self.taskbar.show(h, self.jobs.taskbar());
+        }
         self.plugin_windows.show(ctx, self.hwnd, animated(self.cfg.animations), crate::dialogwin::holds_owner(&self.dialog_places));
         self.diag_menu(ctx);
         self.diag_dialog(ctx);
